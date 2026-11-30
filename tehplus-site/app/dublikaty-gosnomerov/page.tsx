@@ -5,7 +5,7 @@ import { Manrope, Playfair_Display } from "next/font/google";
 const manrope = Manrope({ subsets: ["cyrillic", "latin"], weight: ["400", "500", "600", "700", "800"] });
 const playfair = Playfair_Display({ subsets: ["cyrillic", "latin"], style: ["italic"], weight: ["600"] });
 
-const SITE_URL = "https://xn----7sbaba2c5abgddg8b2a8j.xn--p1ai";
+const SITE_URL = "https://tehosmotr-dovatora.ru";
 const PAGE_URL = `${SITE_URL}/dublikaty-gosnomerov`;
 
 export const metadata: Metadata = {

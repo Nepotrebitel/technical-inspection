@@ -9,7 +9,7 @@ const manrope = Manrope({
   display: "swap",
 });
 
-const SITE_URL = "https://xn----7sbaba2c5abgddg8b2a8j.xn--p1ai";
+const SITE_URL = "https://tehosmotr-dovatora.ru";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

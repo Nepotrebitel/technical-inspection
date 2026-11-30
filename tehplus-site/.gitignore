@@ -1,22 +1,17 @@
 # ==========================================
 # 1. Node.js / Next.js (Фронтенд)
 # ==========================================
-# Зависимости
-/node_modules
-/.pnp
+node_modules/
+.pnp
 .pnp.js
-
-# Сборка Next.js
-/.next/
-/out/
-/build
+.next/
+out/
+build/
 
 # Переменные окружения (секреты!)
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
 
 # Логи
 npm-debug.log*
@@ -25,40 +20,37 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # ==========================================
-# 2. Python (Бэкенд - папка tehplus-backend)
+# 2. Python и Базы данных (Бэкенд)
 # ==========================================
-# Виртуальное окружение
 venv/
 env/
 .venv/
 ENV/
-
-# Кэш Python
 __pycache__/
 *.py[cod]
 *$py.class
 *.so
 
-# Переменные окружения Python (если есть отдельные)
-tehplus-backend/.env
+# Базы данных SQLite и временные файлы транзакций
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
 
 # ==========================================
-# 3. Редакторы и ОС (Общее)
+# 3. Архивы, резервные копии, редакторы и ОС
 # ==========================================
-# VS Code (обычно игнорируют, если не хотите делиться настройками)
+*.tar.gz
+*.zip
+*.rar
+*.7z
+
 .vscode/*
 !.vscode/extensions.json
 
-# macOS
 .DS_Store
-
-# Windows
 Thumbs.db
 ehthumbs.db
 Desktop.ini
-
-# ==========================================
-# 4. Прочее
-# ==========================================
-# Логи
 *.log

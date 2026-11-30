@@ -3,8 +3,6 @@ from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from fastapi import APIRouter, Depends, Query, Request, status
-from app.routers.bookings import _get_real_client_ip
 
 from app.database import get_db
 from app.models import AnalyticsEvent, Booking, SystemLog
@@ -62,7 +60,8 @@ async def report_client_error(
     request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> None:
-    ip = _get_real_client_ip(request)
+    forwarded = request.headers.get("X-Forwarded-For")
+    ip = forwarded.split(",")[0].strip()[:64] if forwarded else (request.client.host[:64] if request.client else None)
 
     db.add(
         SystemLog(
@@ -79,12 +78,11 @@ async def report_client_error(
 
 @router.get("/report", dependencies=[Depends(verify_admin_key)])
 async def get_behavior_report(
-    days: int = Query(default=14, ge=1, le=365),
+    days: int = 14,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     since = datetime.now(timezone.utc) - timedelta(days=days)
 
-    # 1. Уникальные сессии и активное время
     session_subq = (
         select(
             AnalyticsEvent.session_id,
@@ -107,7 +105,6 @@ async def get_behavior_report(
         for row in (await db.execute(select(session_subq.c.device, func.count()).group_by(session_subq.c.device))).all()
     }
 
-    # 2. Секции и клики
     sections_viewed = {
         row[0]: int(row[1])
         for row in (
@@ -133,7 +130,6 @@ async def get_behavior_report(
         if row[0]
     }
 
-    # 3. Статистика заявок и фактической явки
     bookings_stats = (
         await db.execute(
             select(
@@ -150,7 +146,6 @@ async def get_behavior_report(
     no_show_count = int(bookings_stats.no_show or 0)
     cancelled_count = int(bookings_stats.cancelled or 0)
 
-    # 4. Пошаговая воронка формы бронирования
     booking_funnel = [
         {"step": "1. Открыли сайт", "count": total_sessions},
         {"step": "2. Дошли до блока записи (#booking)", "count": sections_viewed.get("booking", 0)},
@@ -160,7 +155,6 @@ async def get_behavior_report(
         {"step": "6. Оформили запись", "count": online_bookings},
     ]
 
-    # 5. Тепловая карта часов загрузки (сколько машин записывается на каждый слот)
     heatmap_rows = (
         await db.execute(
             select(Booking.booking_time, func.count(Booking.id))
@@ -171,7 +165,6 @@ async def get_behavior_report(
     ).all()
     hourly_heatmap = [{"time": row[0], "count": int(row[1])} for row in heatmap_rows]
 
-    # 6. Источники трафика (UTM)
     traffic_sources = {
         row[0]: int(row[1])
         for row in (

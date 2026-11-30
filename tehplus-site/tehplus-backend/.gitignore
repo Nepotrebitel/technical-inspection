@@ -7,3 +7,8 @@ __pycache__/
 *.db-shm
 *.sqlite3
 .DS_Store
+*.db
+*.sqlite3
+*.tar.gz
+.env
+.env.production
