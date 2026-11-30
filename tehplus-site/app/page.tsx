@@ -463,7 +463,7 @@ export default function Home() {
     },
     {
       q: "Сколько времени занимает техосмотр и изготовление дубликатов госномеров?",
-      a: "Прохождение технического осмотра категорий L, M1, N1 занимает около 30 минут. Изготовление дубликатов государственных регистрационных знаков по ГОСТ Р 50577-2018 (стандартных, квадратных тип 1А, на прицепы и мото) выполняется на месте за 1–2 минуты.",
+      a: "Прохождение технического осмотра категорий L, M1, N1 занимает около 30 минут. Изготовление дубликатов государственных регистрационных знаков по ГОСТ Р 50577-2018 (стандартных, квадратных тип 1А и на прицепы) выполняется на месте за 1–2 минуты.",
     },
   ];
 
@@ -706,7 +706,7 @@ export default function Home() {
                   <li className="flex items-center gap-3.5 bg-white/15 backdrop-blur-md px-4 py-3 rounded-[14px] sm:rounded-[16px] border border-white/25 shadow-sm">
                     <span className="w-7 h-7 rounded-full bg-white text-[#8BBA82] flex items-center justify-center shrink-0 shadow-md font-black text-sm">2</span>
                     <span className="text-white font-semibold text-[14px] sm:text-[15px] md:text-[16.5px] leading-snug">
-                      Свидетельство о регистрации ТС или ПТС/ЭПТС
+                      Свидетельство о регистрации ТС или ПТС
                     </span>
                   </li>
                 </ul>
@@ -945,7 +945,7 @@ export default function Home() {
                   <div className={`${openService === 2 ? 'block pt-3 border-t border-[#E8EBE8]/80' : 'hidden'} md:block md:pt-0 md:border-none`}>
                     <h3 className="hidden md:block font-extrabold text-[20px] text-[#61403A] mb-1.5 leading-tight">Изготовление госномеров</h3>
                     <p className="text-[#657080] font-medium text-[13.5px] sm:text-[14.5px] leading-relaxed">
-                      Сделаем дубликаты по ГОСТ за 1–2 минуты: стандартные прямоугольные, квадратные (тип 1А), на прицепы и мотоциклы — любые варианты.
+                      Сделаем дубликаты по ГОСТ за 1–2 минуты: стандартные прямоугольные, квадратные (тип 1А) и на прицепы — любые варианты.
                     </p>
                   </div>
                 </div>
