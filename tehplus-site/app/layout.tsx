@@ -95,10 +95,29 @@ const jsonLdSchema = {
           closes: "17:00",
         },
       ],
-      areaServed: {
-        "@type": "City",
-        name: "Ростов-на-Дону",
+      hasCredential: {
+        "@type": "EducationalOccupationalCredential",
+        credentialCategory: "Аттестат аккредитации оператора технического осмотра РСА",
+        identifier: "16412",
+        recognizedBy: {
+          "@type": "Organization",
+          name: "Российский Союз Автостраховщиков (РСА)",
+        },
       },
+      areaServed: [
+        {
+          "@type": "City",
+          name: "Ростов-на-Дону",
+        },
+        {
+          "@type": "AdministrativeArea",
+          name: "Советский район (ЗЖМ), Ростов-на-Дону",
+        },
+      ],
+      sameAs: [
+        "https://yandex.ru/maps/org/tekhplyus/ВАШ_ID_КАРТОЧКИ",
+        "https://2gis.ru/rostov/firm/ВАШ_ID_2GIS",
+      ],
       hasOfferCatalog: {
         "@type": "OfferCatalog",
         name: "Услуги пункта техосмотра ТЕХПЛЮС",
