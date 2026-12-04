@@ -1,36 +1,32 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ООО «ТЕХПЛЮС» — Официальный пункт технического осмотра (Ростов-на-Дону)
 
-## Getting Started
+Веб-приложение и система онлайн-записи на технический осмотр для аккредитованного оператора ТО **ООО «ТЕХПЛЮС»** (аттестат РСА № 16412, г. Ростов-на-Дону, ул. Доватора, зд. 271, стр. 1).
 
-First, run the development server:
+- **Боевой домен:** https://tehosmotr-dovatora.ru
+- **Панель администратора:** https://tehosmotr-dovatora.ru/admin
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+---
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Технологический стек
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- **Frontend:** Next.js (App Router, TypeScript, Tailwind CSS)
+- **Backend:** FastAPI (Python, SQLAlchemy Async)
+- **База данных:** SQLite (`/var/www/tehplus/tehplus-backend/tehplus_rf.db`)
+- **Веб-сервер и SSL:** Nginx + Let's Encrypt (Certbot)
+- **Процессы:** `systemd` (`tehplus-frontend`, `tehplus-backend`)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+---
 
-## Learn More
+## Структура проекта на сервере
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```text
+/var/www/tehplus/
+├── app/                      # Страницы Next.js (главная, ОСАГО, дубликаты номеров, переоборудование, админка)
+├── components/               # UI-компоненты и аналитика (SiteAnalytics.tsx)
+├── public/                   # Статика, robots.txt, sitemap.xml, llms.txt
+├── .env.production           # Переменные окружения фронтенда (не хранится в Git)
+└── tehplus-backend/          # Бэкенд FastAPI
+    ├── app/routers/          # Роутеры API (bookings.py, admin.py, analytics.py)
+    ├── main.py               # Точка входа FastAPI
+    ├── tehplus_rf.db         # База данных SQLite (не хранится в Git)
+    └── .env                  # Секреты бэкенда: SMTP, ключ админки, лимиты слотов (не хранится в Git)
