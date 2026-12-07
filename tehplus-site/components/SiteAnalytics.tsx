@@ -25,6 +25,7 @@ let eventQueue: QueuedEvent[] = [];
 let activeSeconds = 0;
 let sessionIdCache = "";
 let utmCache: { source?: string; campaign?: string } = {};
+let engagedSent = false;
 const reportedErrors = new Set<string>();
 
 function isConsentAccepted(): boolean {
@@ -62,8 +63,20 @@ function getSessionId(): string {
   }
 }
 
+function sendYmGoal(goalName: string, params?: Record<string, unknown>) {
+  if (typeof window === "undefined" || !isConsentAccepted()) return;
+  const ymFn = (
+    window as unknown as {
+      ym?: (id: number, cmd: string, goal: string, p?: Record<string, unknown>) => void;
+    }
+  ).ym;
+  if (YM_ID && typeof ymFn === "function") {
+    ymFn(YM_ID, "reachGoal", goalName, params);
+  }
+}
+
 function flushEvents() {
-  if (!isConsentAccepted() || eventQueue.length === 0) return;
+  if (eventQueue.length === 0) return;
   const batch = eventQueue.slice(0, 30);
   eventQueue = eventQueue.slice(30);
 
@@ -83,35 +96,94 @@ function flushEvents() {
   }
 }
 
-/**
- * Отправка целевого действия в Яндекс.Метрику и в БД FastAPI.
- * Срабатывает ТОЛЬКО после того, как пользователь нажал «Принять» в cookie-баннере.
- */
-export function trackUserAction(actionName: string, params?: Record<string, unknown>) {
-  if (typeof window === "undefined" || !isConsentAccepted()) return;
+function markSessionEngaged(reason: string) {
+  if (engagedSent || typeof window === "undefined") return;
+  engagedSent = true;
+  eventQueue.push({
+    sessionId: getSessionId(),
+    eventType: "engaged_session",
+    eventLabel: reason,
+    durationSec: activeSeconds,
+    deviceType: getDeviceType(),
+    utmSource: utmCache.source,
+    utmCampaign: utmCache.campaign,
+  });
+  sendYmGoal("engaged_session", { reason });
+}
 
-  const ymFn = (
-    window as unknown as {
-      ym?: (id: number, cmd: string, goal: string, p?: Record<string, unknown>) => void;
-    }
-  ).ym;
-  if (YM_ID && typeof ymFn === "function") {
-    ymFn(YM_ID, "reachGoal", actionName, params);
+function pushMetricEvent(
+  eventType: string,
+  eventLabel: string,
+  ymGoalName?: string,
+  params?: Record<string, unknown>,
+  immediate = false
+) {
+  if (typeof window === "undefined") return;
+
+  if (ymGoalName) {
+    sendYmGoal(ymGoalName, params);
   }
 
   eventQueue.push({
     sessionId: getSessionId(),
-    eventType: "click_action",
-    eventLabel: actionName,
+    eventType,
+    eventLabel: eventLabel.slice(0, 120),
     durationSec: activeSeconds,
     deviceType: getDeviceType(),
     utmSource: utmCache.source,
     utmCampaign: utmCache.campaign,
   });
 
-  if (eventQueue.length >= 5) {
+  if (immediate || eventQueue.length >= 4) {
     flushEvents();
   }
+}
+
+/**
+ * Универсальный вызов из компонентов сайта (формы, кнопки, карточки услуг).
+ * Поддерживает как старые имена событий (booking_completed, click_phone), так и новые (generate_lead, phone_click).
+ */
+export function trackUserAction(actionName: string, params?: Record<string, unknown>) {
+  if (typeof window === "undefined") return;
+
+  const normalized = actionName.trim();
+
+  // Нормализация к новым стандартным метрикам
+  if (normalized === "booking_completed" || normalized === "generate_lead") {
+    markSessionEngaged("generate_lead");
+    pushMetricEvent("funnel_step", "generate_lead", "generate_lead", params, true);
+    sendYmGoal("booking_completed", params);
+    return;
+  }
+
+  if (normalized === "form_start") {
+    markSessionEngaged("form_start");
+    pushMetricEvent("funnel_step", "form_start", "form_start", params, true);
+    return;
+  }
+
+  if (normalized === "click_phone" || normalized === "phone_click") {
+    markSessionEngaged("phone_click");
+    pushMetricEvent("contact_action", "phone_click", "phone_click", params, true);
+    sendYmGoal("click_phone", params);
+    return;
+  }
+
+  if (normalized === "click_route" || normalized === "map_or_address_click") {
+    markSessionEngaged("map_or_address_click");
+    pushMetricEvent("contact_action", "map_or_address_click", "map_or_address_click", params, true);
+    sendYmGoal("click_route", params);
+    return;
+  }
+
+  if (normalized === "messenger_click") {
+    markSessionEngaged("messenger_click");
+    pushMetricEvent("contact_action", "messenger_click", "messenger_click", params, true);
+    return;
+  }
+
+  markSessionEngaged(normalized);
+  pushMetricEvent("click_action", normalized, normalized, params);
 }
 
 export function SiteAnalytics() {
@@ -119,7 +191,7 @@ export function SiteAnalytics() {
   const isFirstRoute = useRef(true);
   const [consent, setConsent] = useState<ConsentStatus | null>(null);
 
-  // 1. Читаем сохранённый выбор пользователя при загрузке страницы
+  // 1. Читаем сохранённый выбор пользователя по cookie
   useEffect(() => {
     try {
       const saved = localStorage.getItem(CONSENT_STORAGE_KEY);
@@ -133,18 +205,18 @@ export function SiteAnalytics() {
     }
   }, []);
 
-  // 2. Учёт переходов между страницами в режиме SPA (только если согласие получено)
+  // 2. Учёт переходов между страницами в SPA
   useEffect(() => {
-    if (consent !== "accepted") return;
-
     if (isFirstRoute.current) {
       isFirstRoute.current = false;
       return;
     }
 
-    const ymFn = (window as unknown as { ym?: (id: number, cmd: string, url: string) => void }).ym;
-    if (YM_ID && typeof ymFn === "function") {
-      ymFn(YM_ID, "hit", window.location.href);
+    if (consent === "accepted") {
+      const ymFn = (window as unknown as { ym?: (id: number, cmd: string, url: string) => void }).ym;
+      if (YM_ID && typeof ymFn === "function") {
+        ymFn(YM_ID, "hit", window.location.href);
+      }
     }
 
     eventQueue.push({
@@ -158,10 +230,8 @@ export function SiteAnalytics() {
     });
   }, [pathname, consent]);
 
-  // 3. Запуск поведенческой аналитики строго ПОСЛЕ согласия пользователя
+  // 3. Сбор всех 10 поведенческих метрик
   useEffect(() => {
-    if (consent !== "accepted") return;
-
     const sid = getSessionId();
     const device = getDeviceType();
 
@@ -190,10 +260,13 @@ export function SiteAnalytics() {
       utmCampaign: cmp,
     });
 
-    // Счётчик активного времени на странице
+    // Таймер активного времени + автоматический критерий Engaged Session (>= 15 сек)
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         activeSeconds += 1;
+        if (activeSeconds === 15) {
+          markSessionEngaged("active_15s");
+        }
         if (activeSeconds % 15 === 0) {
           eventQueue.push({
             sessionId: sid,
@@ -208,56 +281,155 @@ export function SiteAnalytics() {
       }
     }, 1000);
 
-    // Глубина прокрутки (25%, 50%, 75%, 100%)
+    // Метрика 7: Глубина скролла (25%, 50%, 75%, 90%, 100%)
     const reachedScroll = new Set<number>();
     const onScroll = () => {
       const docHeight = document.documentElement.scrollHeight - window.innerHeight;
       if (docHeight <= 0) return;
       const percent = Math.round((window.scrollY / docHeight) * 100);
-      for (const milestone of [25, 50, 75, 100]) {
+      for (const milestone of [25, 50, 75, 90, 100]) {
         if (percent >= milestone && !reachedScroll.has(milestone)) {
           reachedScroll.add(milestone);
-          eventQueue.push({
-            sessionId: sid,
-            eventType: "scroll_depth",
-            eventLabel: `${milestone}%`,
-            durationSec: activeSeconds,
-            deviceType: device,
-            utmSource: src,
-            utmCampaign: cmp,
-          });
+          if (milestone >= 50) {
+            markSessionEngaged(`scroll_${milestone}`);
+          }
+          pushMetricEvent(
+            "scroll_depth",
+            `${milestone}%`,
+            milestone === 50 || milestone === 90 ? `scroll_${milestone}` : undefined
+          );
         }
       }
     };
     window.addEventListener("scroll", onScroll, { passive: true });
 
-    // Просмотр секций сайта
+    // Метрика 1 (form_view) + просмотр секций сайта
     const seenSections = new Set<string>();
+    let formViewed = false;
     const sectionIds = ["docs", "services", "law", "booking", "faq", "contacts"];
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.target.id && !seenSections.has(entry.target.id)) {
-            seenSections.add(entry.target.id);
-            eventQueue.push({
-              sessionId: sid,
-              eventType: "section_view",
-              eventLabel: entry.target.id,
-              durationSec: activeSeconds,
-              deviceType: device,
-              utmSource: src,
-              utmCampaign: cmp,
-            });
+          if (!entry.isIntersecting) return;
+          const id = entry.target.id;
+          if (id && !seenSections.has(id)) {
+            seenSections.add(id);
+            pushMetricEvent("section_view", id);
+          }
+          if ((id === "booking" || entry.target.tagName === "FORM") && !formViewed) {
+            formViewed = true;
+            pushMetricEvent("funnel_step", "form_view", "form_view", undefined, true);
           }
         });
       },
-      { threshold: 0.35 }
+      { threshold: 0.25 }
     );
 
     sectionIds.forEach((id) => {
       const el = document.getElementById(id);
       if (el) observer.observe(el);
     });
+    const bookingFormEl = document.querySelector("#booking form") || document.querySelector("form");
+    if (bookingFormEl) observer.observe(bookingFormEl);
+
+    // Метрика 2 (form_start) и Метрика 3 (generate_lead) — автоперехват на форме записи
+    let formStarted = false;
+    const onFormFocusIn = (e: FocusEvent) => {
+      if (formStarted) return;
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest("#booking") || target.closest("form")) {
+        const tag = target.tagName;
+        if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") {
+          formStarted = true;
+          markSessionEngaged("form_start");
+          pushMetricEvent("funnel_step", "form_start", "form_start", undefined, true);
+        }
+      }
+    };
+
+    const onFormSubmit = (e: SubmitEvent) => {
+      const form = e.target as HTMLFormElement | null;
+      if (!form) return;
+      if (form.closest("#booking") || form.querySelector('input[name="carNumber"], input[type="tel"]')) {
+        markSessionEngaged("generate_lead");
+        pushMetricEvent("funnel_step", "generate_lead", "generate_lead", undefined, true);
+        sendYmGoal("booking_completed");
+      }
+    };
+
+    // Метрики 4, 5, 6, 8, 9 — единый делегированный перехватчик кликов
+    const sentOnceActions = new Set<string>();
+    const onDocumentClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+
+      const anchor = target.closest("a") as HTMLAnchorElement | null;
+      const button = target.closest("button") as HTMLButtonElement | null;
+      const clickable = anchor || button;
+      const href = anchor?.getAttribute("href") || "";
+      const text = (clickable?.innerText || clickable?.getAttribute("aria-label") || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60);
+
+      // 4. Клик по телефону (tel:)
+      if (href.startsWith("tel:")) {
+        markSessionEngaged("phone_click");
+        pushMetricEvent("contact_action", "phone_click", "phone_click", { phone: href }, true);
+        sendYmGoal("click_phone");
+        return;
+      }
+
+      // 5. Переход в мессенджер (WhatsApp, Telegram, MAX, Viber)
+      if (/wa\.me|whatsapp\.com|t\.me|telegram\.me|max\.ru|viber:/i.test(href)) {
+        markSessionEngaged("messenger_click");
+        pushMetricEvent("contact_action", "messenger_click", "messenger_click", { href }, true);
+        return;
+      }
+
+      // 6. Клик по карте, адресу или маршруту
+      if (
+        /yandex\.ru\/maps|yandex\.com\/maps|2gis\.ru|google\.com\/maps|maps\.apple\.com/i.test(href) ||
+        /маршрут|на карте|добраться|доватора,\s*271/i.test(text)
+      ) {
+        markSessionEngaged("map_or_address_click");
+        pushMetricEvent("contact_action", "map_or_address_click", "map_or_address_click", { label: text }, true);
+        sendYmGoal("click_route");
+        return;
+      }
+
+      // 8. Якорные CTA-кнопки «Записаться» (ведущие к #booking)
+      if (
+        href === "#booking" ||
+        href.endsWith("/#booking") ||
+        (button && /записаться|выбрать время|оформить/i.test(text) && !button.closest("#booking"))
+      ) {
+        const parentSection = clickable?.closest("section, header, footer");
+        const blockName = parentSection?.id || parentSection?.tagName.toLowerCase() || "page";
+        const ctaLabel = `${blockName}: ${text || "Записаться"}`;
+        markSessionEngaged("cta_anchor_click");
+        pushMetricEvent("cta_anchor_click", ctaLabel, "cta_anchor_click", { block: blockName });
+        return;
+      }
+
+      // 9. Взаимодействие с доказательствами доверия (FAQ, отзывы, аттестат РСА, видео/фото)
+      const isFaqClick = Boolean(target.closest("summary, details, #faq"));
+      const isTrustBlock = Boolean(target.closest("#docs, #reviews, [data-trust]")) || /отзыв|рса|аттестат|лиценз|вопрос|видео/i.test(text);
+      if (isFaqClick || isTrustBlock) {
+        const trustLabel = isFaqClick ? `FAQ: ${text || "Вопрос"}` : `Доверие: ${text || "Документ / отзыв"}`;
+        const key = `trust:${trustLabel}`;
+        if (!sentOnceActions.has(key)) {
+          sentOnceActions.add(key);
+          markSessionEngaged("trust_interaction");
+          pushMetricEvent("trust_interaction", trustLabel, "trust_interaction");
+        }
+      }
+    };
+
+    document.addEventListener("focusin", onFormFocusIn, true);
+    document.addEventListener("submit", onFormSubmit, true);
+    document.addEventListener("click", onDocumentClick, true);
 
     // Отправка при уходе со страницы
     const flushOnLeave = () => {
@@ -284,13 +456,16 @@ export function SiteAnalytics() {
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("focusin", onFormFocusIn, true);
+      document.removeEventListener("submit", onFormSubmit, true);
+      document.removeEventListener("click", onDocumentClick, true);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", flushOnLeave);
       observer.disconnect();
     };
-  }, [consent]);
+  }, [consent, pathname]);
 
-  // 4. Технический мониторинг JS-ошибок (без cookie и без идентификаторов пользователя)
+  // 4. Технический мониторинг JS-ошибок
   useEffect(() => {
     const sendErrorToBackend = (message: string, details?: string) => {
       const fingerprint = `${message}:${details || ""}`;
@@ -344,7 +519,6 @@ export function SiteAnalytics() {
     try {
       localStorage.setItem(CONSENT_STORAGE_KEY, "rejected");
     } catch {}
-    eventQueue = [];
     setConsent("rejected");
   };
 

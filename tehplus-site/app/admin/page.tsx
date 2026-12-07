@@ -38,12 +38,35 @@ type AnalyticsReport = {
   periodDays: number;
   overview: {
     uniqueVisitors: number;
+    engagedSessions?: number;
+    engagedRatePercent?: number;
+    bounceRatePercent?: number;
     avgActiveTimeSec: number;
     confirmedBookings: number;
+    manualBookings?: number;
+    totalBookings?: number;
     conversionPercent: number;
     completedVisits: number;
     noShowVisits: number;
     cancelledVisits: number;
+  };
+  formMetrics?: {
+    formView: number;
+    formStart: number;
+    generateLead: number;
+  };
+  directContacts?: {
+    phoneClick: number;
+    messengerClick: number;
+    mapOrAddressClick: number;
+  };
+  contentEngagement?: {
+    scroll50: number;
+    scroll90: number;
+    scroll50Percent: number;
+    scroll90Percent: number;
+    ctaAnchorClicks: Record<string, number>;
+    trustInteractions: Record<string, number>;
   };
   bookingFunnel: { step: string; count: number }[];
   hourlyHeatmap: { time: string; count: number }[];
@@ -71,9 +94,25 @@ const TIME_SLOTS_ALL = [
   "17:00", "17:30",
 ];
 
+const ANALYTICS_PERIODS = [
+  { days: 1, label: "Сегодня" },
+  { days: 7, label: "7 дней" },
+  { days: 14, label: "14 дней" },
+  { days: 30, label: "30 дней" },
+  { days: 90, label: "90 дней" },
+];
+
 function getTodayIso(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function formatDurationRu(totalSeconds: number): string {
+  const sec = Math.max(0, Math.round(totalSeconds || 0));
+  if (sec < 60) return `${sec} сек`;
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return s > 0 ? `${m} мин ${s} сек` : `${m} мин`;
 }
 
 export default function AdminDashboardPage() {
@@ -104,6 +143,8 @@ export default function AdminDashboardPage() {
   const [blockReason, setBlockReason] = useState("Обед / Технический перерыв");
 
   // Аналитика и диагностика
+  const [analyticsDays, setAnalyticsDays] = useState<number>(14);
+  const [heatmapOnlyActive, setHeatmapOnlyActive] = useState<boolean>(false);
   const [report, setReport] = useState<AnalyticsReport | null>(null);
   const [reportError, setReportError] = useState<string>("");
   const [logs, setLogs] = useState<LogItem[]>([]);
@@ -115,83 +156,89 @@ export default function AdminDashboardPage() {
   const [isTestingNotify, setIsTestingNotify] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isManualTimeOpen, setIsManualTimeOpen] = useState(false);
+
   useEffect(() => {
     const today = getTodayIso();
     setManualDate(today);
     setBlockDate(today);
   }, []);
 
-  const fetchAllData = useCallback(async (key: string, dateFilter: string, search: string) => {
-    setLoading(true);
-    setAuthError("");
-    const headers = { "X-Admin-Key": key, Accept: "application/json" };
+  const fetchAllData = useCallback(
+    async (key: string, dateFilter: string, search: string, daysPeriod: number) => {
+      setLoading(true);
+      setAuthError("");
+      const headers = { "X-Admin-Key": key, Accept: "application/json" };
 
-    try {
-      const params = new URLSearchParams();
-      if (dateFilter) params.set("date", dateFilter);
-      if (search.trim()) params.set("search", search.trim());
-      const queryStr = params.toString() ? `?${params.toString()}` : "";
+      try {
+        const params = new URLSearchParams();
+        if (dateFilter) params.set("date", dateFilter);
+        if (search.trim()) params.set("search", search.trim());
+        const queryStr = params.toString() ? `?${params.toString()}` : "";
 
-      const blockedUrl = dateFilter
-        ? `${API_BASE_URL}/api/admin/blocked-slots?date=${encodeURIComponent(dateFilter)}`
-        : `${API_BASE_URL}/api/admin/blocked-slots`;
+        const blockedUrl = dateFilter
+          ? `${API_BASE_URL}/api/admin/blocked-slots?date=${encodeURIComponent(dateFilter)}`
+          : `${API_BASE_URL}/api/admin/blocked-slots`;
 
-      const [resBookings, resBlocked, resAnalytics, resLogs, resSec] = await Promise.all([
-        fetch(`${API_BASE_URL}/api/admin/bookings${queryStr}`, { headers }),
-        fetch(blockedUrl, { headers }),
-        fetch(`${API_BASE_URL}/api/analytics/report?days=14`, { headers }),
-        fetch(`${API_BASE_URL}/api/admin/logs?limit=100`, { headers }),
-        fetch(`${API_BASE_URL}/api/admin/security-stats`, { headers }),
-      ]);
+        const [resBookings, resBlocked, resAnalytics, resLogs, resSec] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/admin/bookings${queryStr}`, { headers }),
+          fetch(blockedUrl, { headers }),
+          fetch(`${API_BASE_URL}/api/analytics/report?days=${daysPeriod}`, { headers }),
+          fetch(`${API_BASE_URL}/api/admin/logs?limit=100`, { headers }),
+          fetch(`${API_BASE_URL}/api/admin/security-stats`, { headers }),
+        ]);
 
-      if (resBookings.status === 401 || resBookings.status === 429) {
-        const errData = await resBookings.json().catch(() => ({}));
-        setAuthError(errData.detail || "Неверный ключ доступа администратора.");
-        sessionStorage.removeItem("tp_admin_key");
-        setAdminKey("");
-        return;
-      }
-
-      if (resBookings.ok) setBookings(await resBookings.json());
-      if (resBlocked.ok) setBlockedSlots(await resBlocked.json());
-      if (resAnalytics.ok) {
-        setReport(await resAnalytics.json());
-        setReportError("");
-        } else {
-        const errBody = await resAnalytics.json().catch(() => ({}));
-        setReportError(`Ошибка загрузки аналитики (HTTP ${resAnalytics.status}): ${errBody.detail || "проверьте /api/analytics/report"}`);
+        if (resBookings.status === 401 || resBookings.status === 429) {
+          const errData = await resBookings.json().catch(() => ({}));
+          setAuthError(errData.detail || "Неверный ключ доступа администратора.");
+          sessionStorage.removeItem("tp_admin_key");
+          setAdminKey("");
+          return;
         }
-      if (resLogs.ok) setLogs(await resLogs.json());
-      if (resSec.ok) {
-        const secData = await resSec.json();
-        setBlockedAttacks24h(secData.blockedAttacks24h || 0);
+
+        if (resBookings.ok) setBookings(await resBookings.json());
+        if (resBlocked.ok) setBlockedSlots(await resBlocked.json());
+        if (resAnalytics.ok) {
+          setReport(await resAnalytics.json());
+          setReportError("");
+        } else {
+          const errBody = await resAnalytics.json().catch(() => ({}));
+          setReportError(
+            `Ошибка загрузки аналитики (HTTP ${resAnalytics.status}): ${errBody.detail || "проверьте /api/analytics/report"}`
+          );
+        }
+        if (resLogs.ok) setLogs(await resLogs.json());
+        if (resSec.ok) {
+          const secData = await resSec.json();
+          setBlockedAttacks24h(secData.blockedAttacks24h || 0);
+        }
+      } catch {
+        setAuthError("Не удалось подключиться к серверу API.");
+      } finally {
+        setLoading(false);
       }
-    } catch {
-      setAuthError("Не удалось подключиться к серверу API.");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
-      const saved = sessionStorage.getItem("tp_admin_key");
-      if (!saved) return;
-      setAdminKey(saved);
+    const saved = sessionStorage.getItem("tp_admin_key");
+    if (!saved) return;
+    setAdminKey(saved);
 
-      const delay = searchQuery ? 350 : 0;
-      const timer = setTimeout(() => {
-        fetchAllData(saved, filterDate, searchQuery);
-      }, delay);
+    const delay = searchQuery ? 350 : 0;
+    const timer = setTimeout(() => {
+      fetchAllData(saved, filterDate, searchQuery, analyticsDays);
+    }, delay);
 
-      return () => clearTimeout(timer);
-    }, [fetchAllData, filterDate, searchQuery]);  
+    return () => clearTimeout(timer);
+  }, [fetchAllData, filterDate, searchQuery, analyticsDays]);
 
   const handleLogin = (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputKey.trim()) return;
     sessionStorage.setItem("tp_admin_key", inputKey.trim());
     setAdminKey(inputKey.trim());
-    fetchAllData(inputKey.trim(), filterDate, searchQuery);
+    fetchAllData(inputKey.trim(), filterDate, searchQuery, analyticsDays);
   };
 
   const handleLogout = () => {
@@ -251,8 +298,7 @@ export default function AdminDashboardPage() {
     };
   }, [adminKey]);
 
-  // Ручная запись клиента
- const handleCreateManual = async (e: React.FormEvent) => {
+  const handleCreateManual = async (e: React.FormEvent) => {
     e.preventDefault();
     setManualMsg("");
     const res = await adminFetch(`${API_BASE_URL}/api/admin/bookings/manual`, {
@@ -274,7 +320,7 @@ export default function AdminDashboardPage() {
       setManualComment("");
       setShowManualForm(false);
       setIsManualTimeOpen(false);
-      fetchAllData(adminKey, filterDate, searchQuery);
+      fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
     } else {
       setManualMsg(data.detail || "Ошибка при добавлении записи.");
     }
@@ -290,7 +336,7 @@ export default function AdminDashboardPage() {
     if (!res) return;
     if (res.ok) {
       setShowBlockForm(false);
-      fetchAllData(adminKey, filterDate, searchQuery);
+      fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
     } else {
       const err = await res.json().catch(() => ({}));
       alert(err.detail || "Не удалось закрыть слот.");
@@ -299,7 +345,7 @@ export default function AdminDashboardPage() {
 
   const handleUnblockSlot = async (id: number) => {
     const res = await adminFetch(`${API_BASE_URL}/api/admin/blocked-slots/${id}`, { method: "DELETE" });
-    if (res?.ok) fetchAllData(adminKey, filterDate, searchQuery);
+    if (res?.ok) fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
   };
 
   const handleChangeStatus = async (id: number, status: BookingStatus) => {
@@ -307,17 +353,15 @@ export default function AdminDashboardPage() {
       `${API_BASE_URL}/api/admin/bookings/${id}/status?status=${encodeURIComponent(status)}`,
       { method: "PATCH" }
     );
-    if (res?.ok) fetchAllData(adminKey, filterDate, searchQuery);
+    if (res?.ok) fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
   };
 
   const handleDeletePdn = async (id: number) => {
     if (!confirm(`Безвозвратно удалить запись #${id} и персональные данные клиента (ст. 21 152-ФЗ)?`)) return;
     const res = await adminFetch(`${API_BASE_URL}/api/admin/bookings/${id}`, { method: "DELETE" });
-    if (res?.ok) fetchAllData(adminKey, filterDate, searchQuery);
+    if (res?.ok) fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
   };
 
-
-  // Скачивание CSV для Excel
   const handleExportCsv = async () => {
     try {
       const url = filterDate
@@ -345,7 +389,7 @@ export default function AdminDashboardPage() {
       alert("Не удалось связаться с сервером API. Проверьте, запущен ли бэкенд.");
     }
   };
-  // Тест почты и MAX
+
   const handleTestNotifications = async () => {
     setIsTestingNotify(true);
     setTestNotifyResult(null);
@@ -366,6 +410,37 @@ export default function AdminDashboardPage() {
     if (!confirm("Очистить журнал ошибок и событий?")) return;
     const res = await adminFetch(`${API_BASE_URL}/api/admin/logs`, { method: "DELETE" });
     if (res?.ok) setLogs([]);
+  };
+
+  const handleExportAnalyticsCsv = () => {
+    if (!report) return;
+    const rows: string[][] = [
+      ["Отчёт аналитики ООО «ТЕХПЛЮС»", `Период: ${analyticsDays} дн.`],
+      [],
+      ["Показатель", "Значение"],
+      ["Уникальные сеансы", String(report.overview?.uniqueVisitors ?? 0)],
+      ["Вовлечённые сеансы (Engaged)", String(report.overview?.engagedSessions ?? 0)],
+      ["Процент отказов (%)", String(report.overview?.bounceRatePercent ?? 0)],
+      ["Среднее время на сайте (сек)", String(report.overview?.avgActiveTimeSec ?? 0)],
+      ["Просмотр формы (form_view)", String(report.formMetrics?.formView ?? 0)],
+      ["Начало заполнения (form_start)", String(report.formMetrics?.formStart ?? 0)],
+      ["Успешная отправка (generate_lead)", String(report.formMetrics?.generateLead ?? 0)],
+      ["Клик по телефону (phone_click)", String(report.directContacts?.phoneClick ?? 0)],
+      ["Переход в мессенджер (messenger_click)", String(report.directContacts?.messengerClick ?? 0)],
+      ["Клик по карте / маршруту (map_or_address_click)", String(report.directContacts?.mapOrAddressClick ?? 0)],
+      ["Дочитали до 50% (scroll_50)", String(report.contentEngagement?.scroll50 ?? 0)],
+      ["Дочитали до 90% (scroll_90)", String(report.contentEngagement?.scroll90 ?? 0)],
+    ];
+
+    const csvContent = "\uFEFF" + rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(";")).join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = `tehplus-analytics-${analyticsDays}d-${getTodayIso()}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(link.href);
   };
 
   if (!adminKey) {
@@ -413,8 +488,85 @@ export default function AdminDashboardPage() {
   }
 
   const errorLogsCount = logs.filter((l) => l.level === "ERROR").length;
-  const maxFunnelCount = report?.bookingFunnel?.[0]?.count || 1;
-  const maxHeatCount = Math.max(...((report?.hourlyHeatmap || []).map((h) => h.count)), 1);
+
+  // Данные 4 групп метрик
+  const uniqueVisitors = report?.overview?.uniqueVisitors ?? 0;
+  const engagedSessions = report?.overview?.engagedSessions ?? 0;
+  const engagedRatePct = report?.overview?.engagedRatePercent ?? 0;
+  const bounceRatePct = report?.overview?.bounceRatePercent ?? 0;
+  const avgTimeSec = report?.overview?.avgActiveTimeSec ?? 0;
+
+  const formViewCount = report?.formMetrics?.formView ?? 0;
+  const formStartCount = report?.formMetrics?.formStart ?? 0;
+  const generateLeadCount = report?.formMetrics?.generateLead ?? report?.overview?.confirmedBookings ?? 0;
+
+  const formFunnelCards = [
+    {
+      code: "1. form_view",
+      title: "Просмотр формы",
+      desc: "Доскроллили до блока записи",
+      count: formViewCount,
+      pctOfTraffic: uniqueVisitors > 0 ? Math.round((formViewCount / uniqueVisitors) * 100) : 0,
+      stepConv: uniqueVisitors > 0 ? Math.round((formViewCount / uniqueVisitors) * 100) : 0,
+    },
+    {
+      code: "2. form_start",
+      title: "Начало заполнения",
+      desc: "Кликнули в первое поле формы",
+      count: formStartCount,
+      pctOfTraffic: uniqueVisitors > 0 ? Math.round((formStartCount / uniqueVisitors) * 100) : 0,
+      stepConv: formViewCount > 0 ? Math.min(100, Math.round((formStartCount / formViewCount) * 100)) : 0,
+    },
+    {
+      code: "3. generate_lead",
+      title: "Успешная отправка",
+      desc: "Оформленные записи на ТО",
+      count: generateLeadCount,
+      pctOfTraffic: uniqueVisitors > 0 ? Math.round((generateLeadCount / uniqueVisitors) * 100) : 0,
+      stepConv: formStartCount > 0 ? Math.min(100, Math.round((generateLeadCount / formStartCount) * 100)) : 0,
+    },
+  ];
+
+  const phoneClickCount = report?.directContacts?.phoneClick ?? 0;
+  const messengerClickCount = report?.directContacts?.messengerClick ?? 0;
+  const mapClickCount = report?.directContacts?.mapOrAddressClick ?? 0;
+
+  const scroll50Count = report?.contentEngagement?.scroll50 ?? 0;
+  const scroll90Count = report?.contentEngagement?.scroll90 ?? 0;
+  const scroll50Pct = report?.contentEngagement?.scroll50Percent ?? 0;
+  const scroll90Pct = report?.contentEngagement?.scroll90Percent ?? 0;
+  const ctaClicksList = Object.entries(report?.contentEngagement?.ctaAnchorClicks || {});
+  const trustList = Object.entries(report?.contentEngagement?.trustInteractions || {});
+
+  // График слотов
+  const heatmapMap = new Map((report?.hourlyHeatmap || []).map((h) => [h.time, h.count]));
+  const fullSlotChartData = TIME_SLOTS_ALL.map((time) => ({
+    time,
+    count: heatmapMap.get(time) ?? 0,
+  })).filter((item) => (!heatmapOnlyActive ? true : item.count > 0));
+  const maxHeatCount = Math.max(...fullSlotChartData.map((h) => h.count), 1);
+  const peakSlot = [...fullSlotChartData].sort((a, b) => b.count - a.count)[0];
+
+  // Кольцевая диаграмма устройств
+  const deviceEntries = [
+    { key: "mobile", label: "Смартфоны (Mobile)", count: report?.devices?.mobile ?? 0, color: "#5B8E52" },
+    { key: "desktop", label: "Компьютеры (Desktop)", count: report?.devices?.desktop ?? 0, color: "#61403A" },
+    { key: "tablet", label: "Планшеты (Tablet)", count: report?.devices?.tablet ?? 0, color: "#D97706" },
+  ];
+  const totalDevicesCount = deviceEntries.reduce((acc, d) => acc + d.count, 0);
+  const donutRadius = 42;
+  const donutCircumference = 2 * Math.PI * donutRadius;
+  let accumulatedArc = 0;
+  const deviceArcs = deviceEntries.map((d) => {
+    const pct = totalDevicesCount > 0 ? d.count / totalDevicesCount : 0;
+    const strokeDasharray = `${pct * donutCircumference} ${donutCircumference}`;
+    const strokeDashoffset = -accumulatedArc * donutCircumference;
+    accumulatedArc += pct;
+    return { ...d, pctRounded: Math.round(pct * 100), strokeDasharray, strokeDashoffset };
+  });
+
+  const trafficList = Object.entries(report?.trafficSources || {}).sort((a, b) => b[1] - a[1]);
+  const totalTrafficCount = trafficList.reduce((acc, t) => acc + t[1], 0);
 
   const renderDeliveryBadge = (label: string, state: string) => {
     if (state === "sent") {
@@ -441,7 +593,7 @@ export default function AdminDashboardPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => fetchAllData(adminKey, filterDate, searchQuery)}
+              onClick={() => fetchAllData(adminKey, filterDate, searchQuery, analyticsDays)}
               className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-xs font-bold transition-colors cursor-pointer"
             >
               {loading ? "Обновление..." : "Обновить"}
@@ -480,7 +632,7 @@ export default function AdminDashboardPage() {
                 : "bg-white text-[#657080] border border-[#E8EBE8]"
             }`}
           >
-            2. Воронка и тепловая карта
+            2. Аналитика, воронка и поведение
           </button>
           <button
             type="button"
@@ -505,10 +657,8 @@ export default function AdminDashboardPage() {
            ===================================================================== */}
         {activeTab === "bookings" && (
           <div className="space-y-4">
-            {/* Панель инструментов диспетчера */}
             <div className="bg-white p-4 rounded-2xl border border-[#E8EBE8] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                {/* Фильтр по дате и быстрые кнопки */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -540,7 +690,6 @@ export default function AdminDashboardPage() {
                   />
                 </div>
 
-                {/* Кнопки действий */}
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -572,7 +721,6 @@ export default function AdminDashboardPage() {
                 </div>
               </div>
 
-              {/* Быстрый поиск по госномеру или телефону */}
               <div className="pt-1">
                 <input
                   type="text"
@@ -584,7 +732,6 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {/* Выпадающая форма ручной записи */}
             {showManualForm && (
               <form
                 onSubmit={handleCreateManual}
@@ -687,7 +834,6 @@ export default function AdminDashboardPage() {
               </form>
             )}
 
-            {/* Выпадающая форма закрытия слота */}
             {showBlockForm && (
               <form
                 onSubmit={handleBlockSlot}
@@ -714,71 +860,52 @@ export default function AdminDashboardPage() {
                     onChange={(e) => setBlockDate(e.target.value)}
                     className="p-2.5 rounded-xl border border-[#E8EBE8] text-sm font-semibold"
                   />
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <input
-                      required
-                      type="date"
-                      value={blockDate}
-                      onChange={(e) => setBlockDate(e.target.value)}
-                      className="p-2.5 rounded-xl border border-[#E8EBE8] text-sm font-semibold"
-                    />
 
-                    <div className="relative">
-                      <button
-                        type="button"
-                        onClick={() => setIsBlockTimeOpen((prev) => !prev)}
-                        className="w-full flex items-center justify-between p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-bold text-[#61403A] hover:border-amber-400 transition-colors cursor-pointer"
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setIsBlockTimeOpen((prev) => !prev)}
+                      className="w-full flex items-center justify-between p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-bold text-[#61403A] hover:border-amber-400 transition-colors cursor-pointer"
+                    >
+                      <span>{blockTime}</span>
+                      <svg
+                        className={`h-4 w-4 text-[#657080] transition-transform ${isBlockTimeOpen ? "rotate-180" : ""}`}
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
                       >
-                        <span>{blockTime}</span>
-                        <svg
-                          className={`h-4 w-4 text-[#657080] transition-transform ${isBlockTimeOpen ? "rotate-180" : ""}`}
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                        >
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                        </svg>
-                      </button>
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </button>
 
-                      {isBlockTimeOpen && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-20"
-                            onClick={() => setIsBlockTimeOpen(false)}
-                          />
-                          <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-1.5 w-[270px] sm:w-[300px] max-h-64 overflow-y-auto rounded-2xl border border-[#E8EBE8] bg-white p-2.5 shadow-xl">
-                            <div className="grid grid-cols-3 gap-1.5">
-                              {TIME_SLOTS_ALL.map((t) => (
-                                <button
-                                  key={t}
-                                  type="button"
-                                  onClick={() => {
-                                    setBlockTime(t);
-                                    setIsBlockTimeOpen(false);
-                                  }}
-                                  className={`rounded-lg py-1.5 text-center text-xs font-bold transition-colors cursor-pointer ${
-                                    blockTime === t
-                                      ? "bg-amber-600 text-white"
-                                      : "text-[#61403A] hover:bg-[#F4F6F4]"
-                                  }`}
-                                >
-                                  {t}
-                                </button>
-                              ))}
-                            </div>
+                    {isBlockTimeOpen && (
+                      <>
+                        <div className="fixed inset-0 z-20" onClick={() => setIsBlockTimeOpen(false)} />
+                        <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-1.5 w-[270px] sm:w-[300px] max-h-64 overflow-y-auto rounded-2xl border border-[#E8EBE8] bg-white p-2.5 shadow-xl">
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {TIME_SLOTS_ALL.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => {
+                                  setBlockTime(t);
+                                  setIsBlockTimeOpen(false);
+                                }}
+                                className={`rounded-lg py-1.5 text-center text-xs font-bold transition-colors cursor-pointer ${
+                                  blockTime === t
+                                    ? "bg-amber-600 text-white"
+                                    : "text-[#61403A] hover:bg-[#F4F6F4]"
+                                }`}
+                              >
+                                {t}
+                              </button>
+                            ))}
                           </div>
-                        </>
-                      )}
-                    </div>
-
-                    <input
-                      type="text"
-                      value={blockReason}
-                      onChange={(e) => setBlockReason(e.target.value)}
-                      placeholder="Причина закрытия..."
-                      className="p-2.5 rounded-xl border border-[#E8EBE8] text-sm"
-                    />
+                        </div>
+                      </>
+                    )}
                   </div>
+
                   <input
                     type="text"
                     value={blockReason}
@@ -797,7 +924,6 @@ export default function AdminDashboardPage() {
               </form>
             )}
 
-            {/* Активные блокировки слотов */}
             {blockedSlots.length > 0 && (
               <div className="bg-amber-50/80 border border-amber-200 p-3.5 rounded-2xl flex flex-wrap items-center gap-2">
                 <span className="text-xs font-extrabold text-amber-900">Закрытые окна:</span>
@@ -822,7 +948,6 @@ export default function AdminDashboardPage() {
               </div>
             )}
 
-            {/* Список записей */}
             {bookings.length === 0 ? (
               <div className="bg-white p-8 rounded-2xl border border-[#E8EBE8] text-center text-sm text-[#657080]">
                 Записей по выбранному фильтру пока нет.
@@ -853,7 +978,6 @@ export default function AdminDashboardPage() {
                         </div>
                       </div>
 
-                      {/* Селектор статуса визита */}
                       <select
                         value={item.status}
                         onChange={(e) => handleChangeStatus(item.id, e.target.value as BookingStatus)}
@@ -899,7 +1023,6 @@ export default function AdminDashboardPage() {
                       </div>
                     )}
 
-                    {/* Статусы доставки уведомлений + удаление ПДн */}
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
                       <div className="flex items-center gap-1.5">
                         {renderDeliveryBadge("MAX", item.maxStatus)}
@@ -921,8 +1044,8 @@ export default function AdminDashboardPage() {
           </div>
         )}
 
-       {/* =====================================================================
-            ВКЛАДКА 2: ВОРОНКА ФОРМЫ, ДОХОДИМОСТЬ И ТЕПЛОВАЯ КАРТА
+        {/* =====================================================================
+            ВКЛАДКА 2: МНОГОФУНКЦИОНАЛЬНАЯ АНАЛИТИКА (4 ГРУППЫ МЕТРИК + ГРАФИКИ)
            ===================================================================== */}
         {activeTab === "analytics" && (
           !report ? (
@@ -938,141 +1061,387 @@ export default function AdminDashboardPage() {
             </div>
           ) : (
             <div className="space-y-5">
-              {/* Верхние KPI карточки */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8EBE8]">
-                  <div className="text-xs font-bold text-[#657080]">Посетителей (14 дн.)</div>
-                  <div className="text-2xl sm:text-3xl font-black text-[#61403A] mt-1">
-                    {report.overview?.uniqueVisitors ?? 0}
-                  </div>
+              {/* Панель выбора периода и выгрузки отчёта */}
+              <div className="bg-white p-4 rounded-2xl border border-[#E8EBE8] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold text-[#61403A] mr-1">Период статистики:</span>
+                  {ANALYTICS_PERIODS.map((p) => (
+                    <button
+                      key={p.days}
+                      type="button"
+                      onClick={() => setAnalyticsDays(p.days)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition-colors cursor-pointer ${
+                        analyticsDays === p.days
+                          ? "bg-[#61403A] text-white shadow-sm"
+                          : "bg-[#F8F9F7] text-[#657080] hover:text-[#61403A] border border-[#E8EBE8]"
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleExportAnalyticsCsv}
+                  className="px-3.5 py-1.5 rounded-xl bg-[#EEF3ED] hover:bg-[#dfe9dd] text-[#5B8E52] border border-[#8BBA82]/40 text-xs font-extrabold cursor-pointer"
+                >
+                  Скачать отчёт (.csv)
+                </button>
+              </div>
+
+              {/* БЛОК 4: КАЧЕСТВО ТРАФИКА (Engaged Sessions & Bounce Rate) */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="bg-white p-4 rounded-2xl border border-[#E8EBE8]">
+                  <div className="text-xs font-bold text-[#657080]">Всего сеансов ({analyticsDays} дн.)</div>
+                  <div className="text-2xl sm:text-3xl font-black text-[#61403A] mt-1">{uniqueVisitors}</div>
                   <div className="text-[11px] text-[#657080] mt-1">
-                    Ср. время: <strong>{report.overview?.avgActiveTimeSec ?? 0} сек</strong>
+                    Ср. время: <strong>{formatDurationRu(avgTimeSec)}</strong>
                   </div>
                 </div>
 
-                <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8EBE8]">
-                  <div className="text-xs font-bold text-[#657080]">Онлайн-заявок</div>
-                  <div className="text-2xl sm:text-3xl font-black text-[#5B8E52] mt-1">
-                    {report.overview?.confirmedBookings ?? 0}
-                  </div>
+                <div className="bg-white p-4 rounded-2xl border border-[#E8EBE8]">
+                  <div className="text-xs font-bold text-[#657080]">Вовлечённые (Engaged)</div>
+                  <div className="text-2xl sm:text-3xl font-black text-[#5B8E52] mt-1">{engagedSessions}</div>
                   <div className="text-[11px] text-[#5B8E52] font-bold mt-1">
-                    Конверсия: {report.overview?.conversionPercent ?? 0}%
+                    Доля: {engagedRatePct}% (≥15 сек / клик)
                   </div>
                 </div>
 
-                <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8EBE8]">
-                  <div className="text-xs font-bold text-[#657080]">Фактически прошли ТО</div>
+                <div className="bg-white p-4 rounded-2xl border border-[#E8EBE8]">
+                  <div className="text-xs font-bold text-[#657080]">Показатель отказов</div>
+                  <div className="text-2xl sm:text-3xl font-black text-amber-700 mt-1">{bounceRatePct}%</div>
+                  <div className="text-[11px] text-[#657080] mt-1">
+                    Ушли без действий (&lt;15 сек)
+                  </div>
+                </div>
+
+                <div className="bg-white p-4 rounded-2xl border border-[#E8EBE8]">
+                  <div className="text-xs font-bold text-[#657080]">Конверсия в запись</div>
                   <div className="text-2xl sm:text-3xl font-black text-[#5B8E52] mt-1">
-                    {report.overview?.completedVisits ?? 0}
+                    {report.overview?.conversionPercent ?? 0}%
                   </div>
                   <div className="text-[11px] text-[#657080] mt-1">
-                    Отмечено мастером
-                  </div>
-                </div>
-
-                <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E8EBE8]">
-                  <div className="text-xs font-bold text-[#657080]">Не явились / Отмены</div>
-                  <div className="text-2xl sm:text-3xl font-black text-amber-700 mt-1">
-                    {report.overview?.noShowVisits ?? 0} / {report.overview?.cancelledVisits ?? 0}
-                  </div>
-                  <div className="text-[11px] text-[#657080] mt-1">
-                    Потери после записи
+                    Заявок с сайта: <strong>{generateLeadCount}</strong>
                   </div>
                 </div>
               </div>
 
-              {/* Пошаговая воронка формы бронирования + Тепловая карта часов */}
+              {/* БЛОК 1: ВОРОНКА САМОЙ ФОРМЫ ЗАПИСИ (form_view -> form_start -> generate_lead) */}
+              <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-4">
+                <div>
+                  <h3 className="font-extrabold text-[#61403A] text-base">
+                    1. Воронка самой формы записи (3 ключевых этапа)
+                  </h3>
+                  <p className="text-xs text-[#657080]">
+                    Показывает, доходят ли люди до блока записи, начинают ли заполнять поля и сколько доходят до отправки
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                  {formFunnelCards.map((stage, idx) => (
+                    <div
+                      key={stage.code}
+                      className={`p-4 rounded-2xl border space-y-2 ${
+                        idx === 2
+                          ? "bg-[#EEF3ED]/60 border-[#8BBA82]"
+                          : "bg-[#F8F9F7] border-[#E8EBE8]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="px-2 py-0.5 rounded bg-white border border-[#E8EBE8] font-mono text-[11px] font-bold text-[#61403A]">
+                          {stage.code}
+                        </span>
+                        <span className="text-xs font-extrabold text-[#5B8E52]">
+                          {idx === 0 ? `${stage.pctOfTraffic}% от всех` : `переход: ${stage.stepConv}%`}
+                        </span>
+                      </div>
+                      <div className="text-2xl sm:text-3xl font-black text-[#151C2B]">{stage.count}</div>
+                      <div>
+                        <div className="text-xs font-extrabold text-[#61403A]">{stage.title}</div>
+                        <div className="text-[11px] text-[#657080]">{stage.desc}</div>
+                      </div>
+                      <div className="w-full h-2 bg-white rounded-full overflow-hidden border border-[#E8EBE8]">
+                        <div
+                          className={`h-full rounded-full ${idx === 2 ? "bg-[#5B8E52]" : "bg-[#8BBA82]"}`}
+                          style={{ width: `${Math.min(100, stage.pctOfTraffic)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* БЛОК 2: ПРЯМЫЕ КОНТАКТЫ + БЛОК 3: ВОВЛЕЧЁННОСТЬ В КОНТЕНТ */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                {/* Воронка */}
-                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-3">
+                {/* Прямые контакты (альтернатива форме) */}
+                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-4">
                   <div>
                     <h3 className="font-extrabold text-[#61403A] text-base">
-                      Пошаговая воронка записи на сайте
+                      2. Прямые контакты (альтернатива форме)
                     </h3>
                     <p className="text-xs text-[#657080]">
-                      Показывает, на каком шаге посетители уходят, не завершив запись
+                      Горячие клиенты, которые сразу звонят, пишут в мессенджер или строят маршрут до Доватора, 271
                     </p>
                   </div>
 
-                  <div className="space-y-2.5 pt-1">
-                    {(report.bookingFunnel || []).map((item) => {
-                      const pct = Math.min(100, Math.round((item.count / maxFunnelCount) * 100));
-                      return (
-                        <div key={item.step} className="space-y-1">
-                          <div className="flex justify-between text-xs font-bold">
-                            <span className="text-[#151C2B]">{item.step}</span>
-                            <span className="text-[#61403A]">{item.count} чел.</span>
-                          </div>
-                          <div className="w-full h-2.5 bg-[#F8F9F7] rounded-full overflow-hidden border border-[#E8EBE8]">
-                            <div
-                              className="h-full bg-[#8BBA82] rounded-full transition-all"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="p-3.5 rounded-2xl bg-[#F8F9F7] border border-[#E8EBE8]">
+                      <div className="font-mono text-[10px] font-bold text-[#657080]">phone_click</div>
+                      <div className="text-2xl font-black text-[#5B8E52] mt-1">{phoneClickCount}</div>
+                      <div className="text-xs font-extrabold text-[#151C2B] mt-0.5">Звонки (tel:)</div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-[#F8F9F7] border border-[#E8EBE8]">
+                      <div className="font-mono text-[10px] font-bold text-[#657080]">messenger_click</div>
+                      <div className="text-2xl font-black text-[#61403A] mt-1">{messengerClickCount}</div>
+                      <div className="text-xs font-extrabold text-[#151C2B] mt-0.5">Мессенджеры</div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-[#F8F9F7] border border-[#E8EBE8]">
+                      <div className="font-mono text-[10px] font-bold text-[#657080]">map_or_address</div>
+                      <div className="text-2xl font-black text-amber-700 mt-1">{mapClickCount}</div>
+                      <div className="text-xs font-extrabold text-[#151C2B] mt-0.5">Карта / Маршрут</div>
+                    </div>
+                  </div>
+
+                  {/* Глубина скролла 50% и 90% */}
+                  <div className="pt-1 space-y-2.5 border-t border-[#F8F9F7]">
+                    <div className="text-xs font-extrabold text-[#61403A]">
+                      Глубина скролла страницы (scroll_depth)
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs font-bold">
+                        <span>Дочитали до середины (50%)</span>
+                        <span className="text-[#61403A]">
+                          {scroll50Count} сеансов ({scroll50Pct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-[#F8F9F7] rounded-full overflow-hidden">
+                        <div className="h-full bg-[#8BBA82] rounded-full" style={{ width: `${Math.min(100, scroll50Pct)}%` }} />
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-xs font-bold">
+                        <span>Дочитали до конца / формы (90%)</span>
+                        <span className="text-[#5B8E52]">
+                          {scroll90Count} сеансов ({scroll90Pct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-2 bg-[#F8F9F7] rounded-full overflow-hidden">
+                        <div className="h-full bg-[#5B8E52] rounded-full" style={{ width: `${Math.min(100, scroll90Pct)}%` }} />
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* Тепловая карта часов */}
-                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-3">
+                {/* Вовлеченность: CTA-кнопки и доказательства доверия */}
+                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-4">
                   <div>
                     <h3 className="font-extrabold text-[#61403A] text-base">
-                      Тепловая карта загрузки по часам
+                      3. Вовлечённость в контент и доверие
                     </h3>
                     <p className="text-xs text-[#657080]">
-                      Самые популярные временные слоты за последние 14 дней
+                      С каких блоков нажимают «Записаться» (cta_anchor_click) и какие доказательства изучают (trust_interaction)
                     </p>
                   </div>
 
-                  {(report.hourlyHeatmap || []).length === 0 ? (
-                    <p className="text-xs text-[#657080] py-6 text-center">Пока недостаточно данных о записях.</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="bg-[#F8F9F7] p-3.5 rounded-xl border border-[#E8EBE8] space-y-2">
+                      <div className="text-xs font-extrabold text-[#61403A]">
+                        Кнопки «Записаться» (CTA)
+                      </div>
+                      {ctaClicksList.length === 0 ? (
+                        <p className="text-[11px] text-[#657080]">Клики по якорным CTA накапливаются.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {ctaClicksList.slice(0, 5).map(([label, cnt]) => (
+                            <div key={label} className="flex justify-between text-xs">
+                              <span className="text-[#151C2B] truncate pr-2">{label}</span>
+                              <span className="font-extrabold text-[#5B8E52] shrink-0">{cnt}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-[#F8F9F7] p-3.5 rounded-xl border border-[#E8EBE8] space-y-2">
+                      <div className="text-xs font-extrabold text-[#61403A]">
+                        Изучение доверия (FAQ, РСА, отзывы)
+                      </div>
+                      {trustList.length === 0 ? (
+                        <p className="text-[11px] text-[#657080]">Клики по FAQ и документам накапливаются.</p>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {trustList.slice(0, 5).map(([label, cnt]) => (
+                            <div key={label} className="flex justify-between text-xs">
+                              <span className="text-[#151C2B] truncate pr-2">{label}</span>
+                              <span className="font-extrabold text-[#61403A] shrink-0">{cnt}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* График загрузки слотов по часам */}
+              <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-extrabold text-[#61403A] text-base">
+                      График загрузки линии по временным слотам ({analyticsDays} дн.)
+                    </h3>
+                    <p className="text-xs text-[#657080]">
+                      Распределение автомобилей по окнам приёма с 08:00 до 17:30
+                      {peakSlot && peakSlot.count > 0 && (
+                        <>
+                          {" • "}Пиковый час:{" "}
+                          <strong className="text-[#61403A]">
+                            {peakSlot.time} ({peakSlot.count} авт.)
+                          </strong>
+                        </>
+                      )}
+                    </p>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setHeatmapOnlyActive((v) => !v)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                      heatmapOnlyActive
+                        ? "bg-[#8BBA82] text-white border-[#8BBA82]"
+                        : "bg-[#F8F9F7] text-[#61403A] border-[#E8EBE8]"
+                    }`}
+                  >
+                    {heatmapOnlyActive ? "Показать все слоты" : "Скрыть пустые слоты"}
+                  </button>
+                </div>
+
+                {fullSlotChartData.every((s) => s.count === 0) ? (
+                  <p className="text-xs text-[#657080] py-6 text-center bg-[#F8F9F7] rounded-xl">
+                    За выбранный период ({analyticsDays} дн.) записей по слотам ещё не зафиксировано.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto pb-1">
+                    <div className="min-w-[640px] pt-4">
+                      <div className="h-44 flex items-end gap-1.5 border-b border-[#E8EBE8] pb-2 px-1">
+                        {fullSlotChartData.map((slot) => {
+                          const heightPct = slot.count > 0 ? Math.max(12, Math.round((slot.count / maxHeatCount) * 100)) : 4;
+                          const isPeak = peakSlot && slot.time === peakSlot.time && slot.count > 0;
+                          return (
+                            <div key={slot.time} className="flex-1 flex flex-col items-center justify-end h-full group">
+                              <span
+                                className={`text-[11px] font-black mb-1 ${
+                                  slot.count > 0 ? "text-[#61403A]" : "text-gray-300"
+                                }`}
+                              >
+                                {slot.count}
+                              </span>
+                              <div
+                                title={`${slot.time}: ${slot.count} авт.`}
+                                style={{ height: `${heightPct}%` }}
+                                className={`w-full max-w-[28px] rounded-t-lg transition-all ${
+                                  isPeak
+                                    ? "bg-[#61403A]"
+                                    : slot.count > 0
+                                    ? "bg-[#8BBA82] group-hover:bg-[#6fa366]"
+                                    : "bg-[#EEF3ED]"
+                                }`}
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="flex gap-1.5 pt-2 px-1">
+                        {fullSlotChartData.map((slot) => (
+                          <div key={slot.time} className="flex-1 text-center text-[10px] font-bold text-[#657080]">
+                            {slot.time}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Устройства (SVG Donut) и Источники трафика */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] flex flex-col justify-between space-y-4">
+                  <div>
+                    <h3 className="font-extrabold text-[#61403A] text-base">Устройства посетителей</h3>
+                    <p className="text-xs text-[#657080]">Соотношение смартфонов и компьютеров</p>
+                  </div>
+
+                  <div className="flex items-center justify-around gap-4 py-1">
+                    <div className="relative w-32 h-32 shrink-0 flex items-center justify-center">
+                      <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
+                        <circle cx="50" cy="50" r={donutRadius} fill="transparent" stroke="#F1F4F1" strokeWidth="12" />
+                        {totalDevicesCount > 0 &&
+                          deviceArcs.map((seg) => (
+                            <circle
+                              key={seg.key}
+                              cx="50"
+                              cy="50"
+                              r={donutRadius}
+                              fill="transparent"
+                              stroke={seg.color}
+                              strokeWidth="12"
+                              strokeDasharray={seg.strokeDasharray}
+                              strokeDashoffset={seg.strokeDashoffset}
+                            />
+                          ))}
+                      </svg>
+                      <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                        <span className="text-lg font-black text-[#61403A]">{totalDevicesCount}</span>
+                        <span className="text-[9px] font-bold uppercase text-[#657080]">сеансов</span>
+                      </div>
+                    </div>
+
+                    <div className="flex-1 space-y-2">
+                      {deviceArcs.map((d) => (
+                        <div key={d.key} className="flex items-center justify-between text-xs">
+                          <div className="flex items-center gap-2">
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: d.color }} />
+                            <span className="font-semibold text-[#151C2B]">{d.label}</span>
+                          </div>
+                          <span className="font-extrabold text-[#61403A]">
+                            {d.count} ({d.pctRounded}%)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-3">
+                  <div>
+                    <h3 className="font-extrabold text-[#61403A] text-base">Источники трафика (UTM / Переходы)</h3>
+                    <p className="text-xs text-[#657080]">Откуда приходят водители на сайт</p>
+                  </div>
+                  {trafficList.length === 0 ? (
+                    <p className="text-xs text-[#657080] py-4">Нет данных об источниках за период.</p>
                   ) : (
-                    <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 pt-1">
-                      {(report.hourlyHeatmap || []).map((slot) => {
-                        const intensity = slot.count / maxHeatCount;
-                        const bgClass =
-                          intensity > 0.75
-                            ? "bg-[#61403A] text-white"
-                            : intensity > 0.4
-                            ? "bg-[#8BBA82] text-white"
-                            : "bg-[#EEF3ED] text-[#61403A]";
+                    <div className="space-y-2.5">
+                      {trafficList.map(([src, cnt]) => {
+                        const sharePct = totalTrafficCount > 0 ? Math.round((cnt / totalTrafficCount) * 100) : 0;
                         return (
-                          <div
-                            key={slot.time}
-                            className={`p-2.5 rounded-xl text-center border border-black/5 ${bgClass}`}
-                          >
-                            <div className="text-xs font-extrabold">{slot.time}</div>
-                            <div className="text-sm font-black mt-0.5">{slot.count} авт.</div>
+                          <div key={src} className="space-y-1">
+                            <div className="flex justify-between text-xs font-bold">
+                              <span className="text-[#151C2B] truncate pr-2">{src}</span>
+                              <span className="text-[#61403A] shrink-0">
+                                {cnt} ({sharePct}%)
+                              </span>
+                            </div>
+                            <div className="w-full h-1.5 bg-[#F8F9F7] rounded-full overflow-hidden">
+                              <div className="h-full bg-[#61403A] rounded-full" style={{ width: `${sharePct}%` }} />
+                            </div>
                           </div>
                         );
                       })}
                     </div>
                   )}
-                </div>
-              </div>
-
-              {/* Устройства и источники трафика */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-2">
-                  <h3 className="font-extrabold text-[#61403A]">Устройства посетителей</h3>
-                  {Object.entries(report.devices || {}).map(([dev, cnt]) => (
-                    <div key={dev} className="flex justify-between text-sm border-b border-[#F8F9F7] pb-1.5">
-                      <span>{dev === "mobile" ? "Смартфоны (Mobile)" : dev === "tablet" ? "Планшеты" : "Компьютеры (Desktop)"}</span>
-                      <span className="font-extrabold text-[#5B8E52]">{cnt}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-2">
-                  <h3 className="font-extrabold text-[#61403A]">Источники трафика (UTM)</h3>
-                  {Object.entries(report.trafficSources || {}).map(([src, cnt]) => (
-                    <div key={src} className="flex justify-between text-sm border-b border-[#F8F9F7] pb-1.5">
-                      <span>{src}</span>
-                      <span className="font-extrabold text-[#61403A]">{cnt}</span>
-                    </div>
-                  ))}
                 </div>
               </div>
             </div>
@@ -1084,7 +1453,6 @@ export default function AdminDashboardPage() {
            ===================================================================== */}
         {activeTab === "system" && (
           <div className="space-y-4">
-            {/* Панель проверки уведомлений и счётчик атак */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="md:col-span-2 bg-white p-5 rounded-2xl border border-[#E8EBE8] space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1132,7 +1500,6 @@ export default function AdminDashboardPage() {
                 )}
               </div>
 
-              {/* Счётчик отбитых атак */}
               <div className="bg-[#61403A] text-white p-5 rounded-2xl shadow-sm flex flex-col justify-between">
                 <div className="text-xs font-extrabold uppercase text-[#8BBA82]">
                   Киберзащита (24 часа)
@@ -1144,7 +1511,6 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {/* Журнал ошибок */}
             <div className="bg-white p-4 rounded-2xl border border-[#E8EBE8] flex items-center justify-between">
               <span className="text-xs sm:text-sm font-bold text-[#657080]">
                 Журнал ошибок бэкенда, фронтенда, SMTP, MAX и событий безопасности

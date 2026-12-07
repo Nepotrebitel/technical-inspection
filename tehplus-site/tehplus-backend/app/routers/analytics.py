@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -78,11 +78,13 @@ async def report_client_error(
 
 @router.get("/report", dependencies=[Depends(verify_admin_key)])
 async def get_behavior_report(
-    days: int = 14,
+    days: int = Query(default=14, ge=1, le=365),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    since = datetime.now(timezone.utc) - timedelta(days=days)
+    now_utc = datetime.now(timezone.utc)
+    since = now_utc - timedelta(days=days)
 
+    # 1. Сессии и устройства
     session_subq = (
         select(
             AnalyticsEvent.session_id,
@@ -103,8 +105,31 @@ async def get_behavior_report(
     devices = {
         row[0]: int(row[1])
         for row in (await db.execute(select(session_subq.c.device, func.count()).group_by(session_subq.c.device))).all()
+        if row[0]
     }
 
+    # 2. Качество трафика: Engaged Sessions (время >= 15с или явное событие engaged_session / целевое действие)
+    engaged_sessions_count = int(
+        (
+            await db.execute(
+                select(func.count(func.distinct(AnalyticsEvent.session_id))).where(
+                    AnalyticsEvent.created_at >= since,
+                    or_(
+                        AnalyticsEvent.duration_sec >= 15,
+                        AnalyticsEvent.event_type.in_(("engaged_session", "contact_action", "funnel_step", "trust_interaction")),
+                    ),
+                )
+            )
+        ).scalar_one()
+        or 0
+    )
+    if engaged_sessions_count > total_sessions:
+        engaged_sessions_count = total_sessions
+
+    engaged_rate_pct = round((engaged_sessions_count / total_sessions * 100), 1) if total_sessions > 0 else 0.0
+    bounce_rate_pct = round(max(0.0, 100.0 - engaged_rate_pct), 1) if total_sessions > 0 else 0.0
+
+    # 3. Просмотр разделов и глубина скролла (50% и 90%)
     sections_viewed = {
         row[0]: int(row[1])
         for row in (
@@ -116,6 +141,64 @@ async def get_behavior_report(
             )
         ).all()
         if row[0]
+    }
+
+    scroll_rows = (
+        await db.execute(
+            select(AnalyticsEvent.event_label, func.count(func.distinct(AnalyticsEvent.session_id)))
+            .where(AnalyticsEvent.created_at >= since, AnalyticsEvent.event_type == "scroll_depth")
+            .group_by(AnalyticsEvent.event_label)
+        )
+    ).all()
+    scroll_map = {str(r[0]): int(r[1]) for r in scroll_rows if r[0]}
+    scroll_50_count = scroll_map.get("50%", 0)
+    scroll_90_count = scroll_map.get("90%", 0)
+
+    # 4. Шаги воронки формы (form_view, form_start, generate_lead)
+    funnel_event_rows = (
+        await db.execute(
+            select(AnalyticsEvent.event_label, func.count(func.distinct(AnalyticsEvent.session_id)))
+            .where(AnalyticsEvent.created_at >= since, AnalyticsEvent.event_type == "funnel_step")
+            .group_by(AnalyticsEvent.event_label)
+        )
+    ).all()
+    funnel_events = {str(r[0]): int(r[1]) for r in funnel_event_rows if r[0]}
+
+    # 5. Прямые контакты (phone_click, messenger_click, map_or_address_click)
+    contact_rows = (
+        await db.execute(
+            select(AnalyticsEvent.event_label, func.count(func.distinct(AnalyticsEvent.session_id)))
+            .where(AnalyticsEvent.created_at >= since, AnalyticsEvent.event_type == "contact_action")
+            .group_by(AnalyticsEvent.event_label)
+        )
+    ).all()
+    contact_map = {str(r[0]): int(r[1]) for r in contact_rows if r[0]}
+
+    # 6. CTA-кнопки и взаимодействие с доказательствами доверия (FAQ, отзывы, РСА)
+    cta_clicks = {
+        str(r[0]): int(r[1])
+        for r in (
+            await db.execute(
+                select(AnalyticsEvent.event_label, func.count(func.distinct(AnalyticsEvent.session_id)))
+                .where(AnalyticsEvent.created_at >= since, AnalyticsEvent.event_type == "cta_anchor_click")
+                .group_by(AnalyticsEvent.event_label)
+                .order_by(func.count(func.distinct(AnalyticsEvent.session_id)).desc())
+            )
+        ).all()
+        if r[0]
+    }
+
+    trust_interactions = {
+        str(r[0]): int(r[1])
+        for r in (
+            await db.execute(
+                select(AnalyticsEvent.event_label, func.count(func.distinct(AnalyticsEvent.session_id)))
+                .where(AnalyticsEvent.created_at >= since, AnalyticsEvent.event_type == "trust_interaction")
+                .group_by(AnalyticsEvent.event_label)
+                .order_by(func.count(func.distinct(AnalyticsEvent.session_id)).desc())
+            )
+        ).all()
+        if r[0]
     }
 
     action_counts = {
@@ -130,29 +213,36 @@ async def get_behavior_report(
         if row[0]
     }
 
+    # 7. Записи из базы данных
     bookings_stats = (
         await db.execute(
             select(
-                func.count(Booking.id).label("total"),
+                func.count(Booking.id).label("all_total"),
+                func.sum(case((Booking.source == "online", 1), else_=0)).label("online_total"),
+                func.sum(case((Booking.source != "online", 1), else_=0)).label("manual_total"),
                 func.sum(case((Booking.status == "completed", 1), else_=0)).label("completed"),
                 func.sum(case((Booking.status == "no_show", 1), else_=0)).label("no_show"),
                 func.sum(case((Booking.status == "cancelled", 1), else_=0)).label("cancelled"),
-            ).where(Booking.created_at >= since, Booking.source == "online")
+            ).where(Booking.created_at >= since)
         )
     ).one()
 
-    online_bookings = int(bookings_stats.total or 0)
+    all_bookings = int(bookings_stats.all_total or 0)
+    online_bookings = int(bookings_stats.online_total or 0)
+    manual_bookings = int(bookings_stats.manual_total or 0)
     completed_count = int(bookings_stats.completed or 0)
     no_show_count = int(bookings_stats.no_show or 0)
     cancelled_count = int(bookings_stats.cancelled or 0)
 
+    form_view_count = max(funnel_events.get("form_view", 0), sections_viewed.get("booking", 0))
+    form_start_count = max(funnel_events.get("form_start", 0), action_counts.get("form_start", 0))
+    generate_lead_count = max(online_bookings, funnel_events.get("generate_lead", 0))
+
     booking_funnel = [
-        {"step": "1. Открыли сайт", "count": total_sessions},
-        {"step": "2. Дошли до блока записи (#booking)", "count": sections_viewed.get("booking", 0)},
-        {"step": "3. Начали вводить госномер", "count": action_counts.get("form_start", 0)},
-        {"step": "4. Выбрали дату визита", "count": action_counts.get("booking_date_selected", 0)},
-        {"step": "5. Выбрали слот времени", "count": action_counts.get("booking_time_selected", 0)},
-        {"step": "6. Оформили запись", "count": online_bookings},
+        {"step": "1. Открыли сайт (все сессии)", "count": total_sessions},
+        {"step": "2. Просмотр формы (form_view)", "count": form_view_count},
+        {"step": "3. Начало заполнения (form_start)", "count": form_start_count},
+        {"step": "4. Успешная отправка (generate_lead)", "count": generate_lead_count},
     ]
 
     heatmap_rows = (
@@ -179,18 +269,41 @@ async def get_behavior_report(
         ).all()
     }
 
-    conversion_rate = round((online_bookings / total_sessions * 100), 2) if total_sessions > 0 else 0.0
+    conversion_rate = round((generate_lead_count / total_sessions * 100), 2) if total_sessions > 0 else 0.0
 
     return {
         "periodDays": days,
         "overview": {
             "uniqueVisitors": total_sessions,
+            "engagedSessions": engaged_sessions_count,
+            "engagedRatePercent": engaged_rate_pct,
+            "bounceRatePercent": bounce_rate_pct,
             "avgActiveTimeSec": avg_time_sec,
-            "confirmedBookings": online_bookings,
+            "confirmedBookings": generate_lead_count,
+            "manualBookings": manual_bookings,
+            "totalBookings": all_bookings,
             "conversionPercent": conversion_rate,
             "completedVisits": completed_count,
             "noShowVisits": no_show_count,
             "cancelledVisits": cancelled_count,
+        },
+        "formMetrics": {
+            "formView": form_view_count,
+            "formStart": form_start_count,
+            "generateLead": generate_lead_count,
+        },
+        "directContacts": {
+            "phoneClick": contact_map.get("phone_click", 0) + action_counts.get("click_phone", 0),
+            "messengerClick": contact_map.get("messenger_click", 0),
+            "mapOrAddressClick": contact_map.get("map_or_address_click", 0) + action_counts.get("click_route", 0),
+        },
+        "contentEngagement": {
+            "scroll50": scroll_50_count,
+            "scroll90": scroll_90_count,
+            "scroll50Percent": round((scroll_50_count / total_sessions * 100), 1) if total_sessions > 0 else 0.0,
+            "scroll90Percent": round((scroll_90_count / total_sessions * 100), 1) if total_sessions > 0 else 0.0,
+            "ctaAnchorClicks": cta_clicks,
+            "trustInteractions": trust_interactions,
         },
         "bookingFunnel": booking_funnel,
         "hourlyHeatmap": hourly_heatmap,
