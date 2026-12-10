@@ -107,6 +107,97 @@ function getTodayIso(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function formatDateRu(isoDate: string): string {
+  if (!isoDate) return "";
+  const clean = isoDate.slice(0, 10);
+  const parts = clean.split("-");
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}.${parts[1]}.${parts[0]}`;
+}
+
+function parseRuDateToIso(ruDate: string): string | null {
+  const match = ruDate.trim().match(/^(\d{2})\.(\d{2})\.(\d{4})$/);
+  if (!match) return null;
+  const [, dd, mm, yyyy] = match;
+  const day = Number(dd);
+  const month = Number(mm);
+  const year = Number(yyyy);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 2020) return null;
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function RuDateInput({
+  value,
+  onChange,
+  placeholder = "ДД.ММ.ГГГГ",
+  required = false,
+  className = "",
+}: {
+  value: string;
+  onChange: (isoDate: string) => void;
+  placeholder?: string;
+  required?: boolean;
+  className?: string;
+}) {
+  const [text, setText] = useState(() => formatDateRu(value));
+  const nativeRef = React.useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setText(formatDateRu(value));
+  }, [value]);
+
+  const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const digits = e.target.value.replace(/\D/g, "").slice(0, 8);
+    let formatted = digits;
+    if (digits.length > 4) {
+      formatted = `${digits.slice(0, 2)}.${digits.slice(2, 4)}.${digits.slice(4)}`;
+    } else if (digits.length > 2) {
+      formatted = `${digits.slice(0, 2)}.${digits.slice(2)}`;
+    }
+    setText(formatted);
+
+    if (formatted === "") {
+      onChange("");
+    } else {
+      const iso = parseRuDateToIso(formatted);
+      if (iso) onChange(iso);
+    }
+  };
+
+  return (
+    <div className={`relative inline-flex items-center ${className}`}>
+      <input
+        type="text"
+        inputMode="numeric"
+        required={required}
+        value={text}
+        onChange={handleTextChange}
+        placeholder={placeholder}
+        maxLength={10}
+        className="w-full pr-8 bg-transparent focus:outline-none"
+      />
+      <button
+        type="button"
+        onClick={() => nativeRef.current?.showPicker?.()}
+        title="Выбрать в календаре"
+        className="absolute right-2 text-[#657080] hover:text-[#61403A] cursor-pointer"
+      >
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+        </svg>
+      </button>
+      <input
+        ref={nativeRef}
+        type="date"
+        tabIndex={-1}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="sr-only"
+      />
+    </div>
+  );
+}
+
 function formatDurationRu(totalSeconds: number): string {
   const sec = Math.max(0, Math.round(totalSeconds || 0));
   if (sec < 60) return `${sec} сек`;
@@ -682,11 +773,11 @@ export default function AdminDashboardPage() {
                   >
                     Все даты
                   </button>
-                  <input
-                    type="date"
+                  <RuDateInput
                     value={filterDate}
-                    onChange={(e) => setFilterDate(e.target.value)}
-                    className="px-3 py-1.5 rounded-xl border border-[#E8EBE8] text-xs font-bold"
+                    onChange={setFilterDate}
+                    placeholder="ДД.ММ.ГГГГ"
+                    className="w-[135px] px-3 py-1.5 rounded-xl border border-[#E8EBE8] bg-white text-xs font-bold text-[#61403A]"
                   />
                 </div>
 
@@ -766,12 +857,11 @@ export default function AdminDashboardPage() {
                     onChange={(e) => setManualPhone(e.target.value)}
                     className="p-2.5 rounded-xl border border-[#E8EBE8] text-sm"
                   />
-                  <input
+                  <RuDateInput
                     required
-                    type="date"
                     value={manualDate}
-                    onChange={(e) => setManualDate(e.target.value)}
-                    className="p-2.5 rounded-xl border border-[#E8EBE8] text-sm font-semibold"
+                    onChange={setManualDate}
+                    className="p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-semibold text-[#61403A]"
                   />
                   <div className="relative">
                     <button
@@ -853,12 +943,11 @@ export default function AdminDashboardPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <input
+                  <RuDateInput
                     required
-                    type="date"
                     value={blockDate}
-                    onChange={(e) => setBlockDate(e.target.value)}
-                    className="p-2.5 rounded-xl border border-[#E8EBE8] text-sm font-semibold"
+                    onChange={setBlockDate}
+                    className="p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-semibold text-[#61403A]"
                   />
 
                   <div className="relative">
@@ -933,7 +1022,7 @@ export default function AdminDashboardPage() {
                     className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-amber-200 text-xs font-bold text-[#61403A]"
                   >
                     <span>
-                      {bs.date} • {bs.time} ({bs.reason})
+                      {formatDateRu(bs.date)} • {bs.time} ({bs.reason})
                     </span>
                     <button
                       type="button"
@@ -974,7 +1063,7 @@ export default function AdminDashboardPage() {
                           </span>
                         </div>
                         <div className="text-lg font-black text-[#61403A] mt-0.5">
-                          {item.date} • {item.time}
+                          {formatDateRu(item.date)} • {item.time}
                         </div>
                       </div>
 

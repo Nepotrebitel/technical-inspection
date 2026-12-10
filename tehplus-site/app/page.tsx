@@ -652,16 +652,28 @@ export default function Home() {
               />
             </div>
 
-            <div className="absolute top-3 right-3 sm:top-5 sm:right-5 overflow-hidden bg-white/45 px-3 py-2 sm:px-4 sm:py-3 rounded-[16px] sm:rounded-[20px] flex items-center gap-2 sm:gap-3 z-20 border border-white/80 max-w-[calc(100%-24px)]">
+            <a
+              href="https://yandex.ru/maps/?text=Ростов-на-Дону%2C%20улица%20Доватора%2C%20271"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => trackUserAction("map_or_address_click", { location: "hero_photo_badge" })}
+              title="Открыть на Яндекс Картах и построить маршрут"
+              className="absolute top-3 right-3 sm:top-5 sm:right-5 overflow-hidden bg-white/55 hover:bg-white/85 px-3 py-2 sm:px-4 sm:py-3 rounded-[16px] sm:rounded-[20px] flex items-center gap-2 sm:gap-3 z-20 border border-white/90 max-w-[calc(100%-24px)] shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all cursor-pointer group"
+            >
               <LiquidGlassLayer roundedClass="rounded-[16px] sm:rounded-[20px]" />
-              <div className="relative z-10 bg-white/85 p-1.5 sm:p-2 rounded-full text-[#8BBA82] shadow-sm border border-white/80 shrink-0">
+              <div className="relative z-10 bg-white/90 p-1.5 sm:p-2 rounded-full text-[#8BBA82] group-hover:bg-[#8BBA82] group-hover:text-white transition-colors shadow-sm border border-white/80 shrink-0">
                 <svg className="w-4 h-4 sm:w-5 sm:h-5" fill="currentColor" viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" /></svg>
               </div>
               <div className="relative z-10 flex flex-col min-w-0">
                 <span className="text-[#151C2B] font-extrabold text-[12.5px] sm:text-[14px] leading-tight truncate">Ростов-на-Дону</span>
-                <span className="text-[#151C2B]/90 font-bold text-[11px] sm:text-[12.5px] mt-0.5 truncate">ул. Доватора, зд. 271</span>
+                <span className="text-[#151C2B]/90 font-bold text-[11px] sm:text-[12.5px] mt-0.5 truncate flex items-center gap-1">
+                  <span>ул. Доватора, зд. 271</span>
+                  <svg className="w-3 h-3 text-[#5B8E52] shrink-0 group-hover:translate-x-0.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                  </svg>
+                </span>
               </div>
-            </div>
+            </a>
 
             <div className="absolute bottom-3 right-3 sm:bottom-5 sm:right-5 overflow-hidden bg-white/45 px-3.5 py-2 sm:px-5 sm:py-3 rounded-[16px] sm:rounded-[20px] flex items-center gap-2 sm:gap-2.5 z-20 border border-white/80 max-w-[calc(100%-24px)]">
               <LiquidGlassLayer roundedClass="rounded-[16px] sm:rounded-[20px]" />
