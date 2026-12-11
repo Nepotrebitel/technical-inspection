@@ -275,7 +275,7 @@ export default function Home() {
     setFormData((prev) => ({ ...prev, date, time: '' }));
   };
 
-  // Генерация слотов с отсечением прошедшего времени на сегодня (+30 мин буфер), Вс с 9:00
+  // Генерация слотов по 15 минут с отсечением прошедшего времени на сегодня (+30 мин буфер), Вс с 9:00, до 17:00 включительно
   const availableSlots = useMemo(() => {
     if (!formData.date) return [];
 
@@ -284,22 +284,21 @@ export default function Home() {
     const currentMinutesWithBuffer = now.getHours() * 60 + now.getMinutes() + 30;
 
     const dayOfWeek = formData.date.getDay();
-    const startHour = dayOfWeek === 0 ? 9 : 8;
-    const endHour = dayOfWeek === 0 ? 17 : 18;
+    const startMinutes = (dayOfWeek === 0 ? 9 : 8) * 60;
+    const endMinutes = 17 * 60; // До 17:00 включительно
 
     const slots: { time: string; isBooked: boolean }[] = [];
-    for (let h = startHour; h < endHour; h++) {
-      for (const m of [0, 30]) {
-        const slotTotalMinutes = h * 60 + m;
-        if (isToday && slotTotalMinutes < currentMinutesWithBuffer) {
-          continue;
-        }
-        const timeStr = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-        slots.push({
-          time: timeStr,
-          isBooked: bookedSlots.includes(timeStr),
-        });
+    for (let totalMinutes = startMinutes; totalMinutes <= endMinutes; totalMinutes += 15) {
+      if (isToday && totalMinutes < currentMinutesWithBuffer) {
+        continue;
       }
+      const h = Math.floor(totalMinutes / 60);
+      const m = totalMinutes % 60;
+      const timeStr = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+      slots.push({
+        time: timeStr,
+        isBooked: bookedSlots.includes(timeStr),
+      });
     }
     return slots;
   }, [formData.date, bookedSlots]);
@@ -324,7 +323,6 @@ export default function Home() {
       return;
     }
 
-    // Номер машины — обязательный (авто, мото и прицепы, с нормализацией в кириллицу)
     const cleanedNumber = normalizePlateRaw(formData.carNumber);
     const validLetters = 'АВЕКМНОРСТУХ';
     const isCarValid = new RegExp(`^[${validLetters}]\\d{3}[${validLetters}]{2}\\d{2,3}$`).test(cleanedNumber);
@@ -339,7 +337,6 @@ export default function Home() {
       return;
     }
 
-    // Телефон — необязательный, проверяем только если пользователь начал его вводить
     const digitsOnly = formData.phone.replace(/\D/g, '');
     let normalizedPhone: string | null = null;
     if (digitsOnly.length > 0) {
@@ -472,7 +469,7 @@ export default function Home() {
       <LiquidGlassFilter />
 
       {/* ФОН */}
-<div className="fixed inset-0 z-0 pointer-events-none overflow-hidden transform-gpu">
+      <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden transform-gpu">
         <div className="absolute inset-0 bg-[linear-gradient(to_right,#8BBA8220_1px,transparent_1px),linear-gradient(to_bottom,#8BBA8220_1px,transparent_1px)] bg-[size:40px_40px]"></div>
 
         <svg className="absolute top-[5%] left-0 h-[80vh] w-auto opacity-[0.14] text-[#61403A] drop-shadow-2xl" viewBox="0 0 200 800" fill="currentColor">
@@ -491,7 +488,7 @@ export default function Home() {
         <div className="hidden md:block absolute top-[35%] left-[-15%] w-[450px] h-[450px] rounded-full bg-[#8BBA82] opacity-35 blur-[90px]"></div>
       </div>
 
-      {/* ШАПКА (Десктопное меню с lg:1024px, чтобы на 768-1023px номер телефона не обрезался) */}
+      {/* ШАПКА */}
       <motion.header
         initial={{ y: -100 }}
         animate={{ y: 0 }}
@@ -505,8 +502,6 @@ export default function Home() {
 
           <nav className="hidden lg:flex items-center gap-3.5 xl:gap-7 text-[13.5px] xl:text-[15px] font-bold text-[#657080]">
             <a href="#docs" className="hover:text-[#151C2B] transition-colors whitespace-nowrap">Документы</a>
-            <a href="#services" className="hover:text-[#151C2B] transition-colors whitespace-nowrap">Услуги</a>
-            <a href="#law" className="hover:text-[#151C2B] transition-colors whitespace-nowrap">Кому нужен ТО</a>
             <a
               href="#booking"
               onClick={() => trackUserAction("click_cta_booking", { location: "header" })}
@@ -514,6 +509,8 @@ export default function Home() {
             >
               Записаться
             </a>
+            <a href="#services" className="hover:text-[#151C2B] transition-colors whitespace-nowrap">Услуги</a>
+            <a href="#law" className="hover:text-[#151C2B] transition-colors whitespace-nowrap">Кому нужен ТО</a>
             <a href="#faq" className="hover:text-[#151C2B] transition-colors whitespace-nowrap">FAQ</a>
             <a href="#contacts" className="hover:text-[#151C2B] transition-colors whitespace-nowrap">Контакты</a>
           </nav>
@@ -554,25 +551,25 @@ export default function Home() {
         {mobileMenuOpen && (
           <nav className="lg:hidden px-4 pb-4 pt-2 border-t border-[#E8EBE8]/80 flex flex-col gap-1.5 text-[15px] font-bold text-[#657080]">
             <a href="#docs" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">Документы</a>
-            <a href="#services" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">Услуги</a>
-            <a href="#law" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">Кому нужен ТО</a>
-            <a href="#faq" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">FAQ</a>
-            <a href="#contacts" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">Контакты</a>
             <a
               href="#booking"
               onClick={() => {
                 setMobileMenuOpen(false);
                 trackUserAction("click_cta_booking", { location: "mobile_menu" });
               }}
-              className="mt-1 bg-[#8BBA82] text-white text-center py-3 rounded-full shadow-md"
+              className="my-1 bg-[#8BBA82] text-white text-center py-3 rounded-full shadow-md"
             >
               Записаться на техосмотр
             </a>
+            <a href="#services" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">Услуги</a>
+            <a href="#law" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">Кому нужен ТО</a>
+            <a href="#faq" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">FAQ</a>
+            <a href="#contacts" onClick={() => setMobileMenuOpen(false)} className="px-3 py-2.5 rounded-xl hover:bg-[#F8F9F7] text-[#151C2B]">Контакты</a>
           </nav>
         )}
       </motion.header>
 
-      {/* ПЕРВЫЙ ЭКРАН (Сбалансированные колонки без наезда фото на заголовок) */}
+      {/* ПЕРВЫЙ ЭКРАН */}
       <section className="relative pt-[98px] pb-10 sm:pt-[122px] sm:pb-14 lg:pt-[142px] lg:pb-20 px-4 sm:px-6 md:px-10 max-w-[1280px] mx-auto grid grid-cols-1 lg:grid-cols-2 gap-8 lg:gap-10 xl:gap-12 items-center z-10 overflow-hidden">
         <motion.div initial="hidden" animate="visible" variants={fadeInLeft} className="space-y-4 sm:space-y-5 min-w-0">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-[#E8EBE8] text-[#151C2B] text-xs sm:text-[13px] font-bold shadow-sm relative overflow-hidden max-w-full">
@@ -637,7 +634,7 @@ export default function Home() {
           </div>
         </motion.div>
 
-        {/* Правая колонка: Фотография (строго внутри своей колонки, с отступом под коричневую подложку) */}
+        {/* Правая колонка: Фотография */}
         <motion.div initial="hidden" animate="visible" variants={fadeInRight} className="relative w-full h-[310px] sm:h-[420px] md:h-[480px] lg:h-[500px] xl:h-[550px] pl-2.5 sm:pl-3.5 md:pl-4 pb-3 sm:pb-4 isolate">
           <div className="relative w-full h-full">
             <div className="absolute inset-0 bg-[#61403A] -translate-x-2.5 translate-y-2.5 sm:-translate-x-3.5 sm:translate-y-3.5 md:-translate-x-4 md:translate-y-4 rounded-[22px] sm:rounded-[28px] md:rounded-[36px] z-0"></div>
@@ -780,6 +777,303 @@ export default function Home() {
             </TiltCard>
           </div>
         </motion.div>
+      </section>
+
+      {/* === ФОРМА БРОНИРОВАНИЯ + ЖИВОЙ ЭЛЕКТРОННЫЙ ТАЛОН (СРАЗУ ПОСЛЕ БЛОКА «ВСЕ ДЛЯ ПОСТАНОВКИ НА УЧЕТ») === */}
+      <section className="relative z-10 pt-2 md:pt-4 pb-10 md:pb-16 overflow-hidden">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10">
+          <motion.div
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, margin: "-80px" }}
+            variants={zoomIn}
+            id="booking"
+            className="scroll-mt-24 md:scroll-mt-28 bg-[#61403A] p-4 sm:p-7 md:p-10 lg:p-11 rounded-[24px] sm:rounded-[36px] text-white shadow-2xl relative overflow-hidden"
+          >
+            <div className="absolute top-0 right-0 w-80 h-80 bg-white/5 rounded-full blur-3xl -mr-28 -mt-28 pointer-events-none"></div>
+            <div className="absolute bottom-0 left-0 w-80 h-80 bg-[#8BBA82]/10 rounded-full blur-3xl -ml-28 -mb-28 pointer-events-none"></div>
+
+            <div className="relative z-10">
+              <div className="mb-6 sm:mb-8">
+                <h2 className="text-[23px] sm:text-3xl md:text-[34px] font-extrabold mb-1.5 leading-tight">Бронирование времени</h2>
+                <p className="text-[#8BBA82] font-medium opacity-95 text-[13.5px] sm:text-[15px] leading-relaxed">
+                  Укажите госномер автомобиля и выберите удобное время — ваш электронный талон сформируется автоматически.
+                </p>
+              </div>
+
+              <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-7 lg:gap-8 items-start">
+                {/* ЛЕВЫЙ СТОЛБИК НА ДЕСКТОПЕ */}
+                <div className="contents lg:block lg:space-y-5 lg:bg-white/5 lg:p-7 lg:rounded-[24px] lg:border lg:border-white/10">
+                  <div className="order-1 space-y-4 bg-white/5 lg:bg-transparent p-4 sm:p-5 lg:p-0 rounded-[18px] lg:rounded-none border border-white/10 lg:border-none">
+                    <div>
+                      <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5 pl-1">
+                        Номер машины
+                      </label>
+                      <input
+                        required
+                        type="text"
+                        name="carNumber"
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        maxLength={12}
+                        value={formData.carNumber}
+                        onChange={handleChange}
+                        className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white placeholder-white/30 focus:outline-none focus:border-[#8BBA82] focus:bg-white/20 uppercase text-[16px] transition-all"
+                        placeholder="А 123 АА 161"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5 pl-1">
+                        Телефон для связи <span className="normal-case font-medium text-white/45">(необязательно)</span>
+                      </label>
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        name="phone"
+                        maxLength={20}
+                        value={formData.phone}
+                        onChange={handleChange}
+                        className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white placeholder-white/30 focus:outline-none focus:border-[#8BBA82] focus:bg-white/20 text-[16px] transition-all"
+                        placeholder="+7 (___) ___-__-__"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Живой электронный талончик */}
+                  <div className="order-3 relative overflow-hidden bg-white/10 backdrop-blur-xl border border-white/25 rounded-[18px] sm:rounded-[20px] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5">
+                    <div className="flex flex-col gap-2 min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-[#8BBA82] animate-pulse shrink-0"></span>
+                        <span className="text-[10px] font-extrabold uppercase tracking-widest text-white/75">
+                          {status.type === 'success' ? 'Талон подтверждён' : 'Электронный талон на линию'}
+                        </span>
+                      </div>
+
+                      <div className="inline-flex items-stretch bg-white text-[#151C2B] rounded-lg border-2 border-[#151C2B] overflow-hidden shadow-md w-fit max-w-full">
+                        <div className={`px-3 py-1.5 font-black tracking-wider text-[15px] sm:text-base flex items-center whitespace-nowrap ${ticketPlate.isPlaceholder ? 'opacity-40' : ''}`}>
+                          {ticketPlate.main}
+                        </div>
+                        <div className="border-l-2 border-[#151C2B] px-2.5 py-1 flex flex-col items-center justify-center bg-white leading-none shrink-0">
+                          <span className={`font-black text-xs sm:text-sm ${ticketPlate.isPlaceholder ? 'opacity-40' : ''}`}>
+                            {ticketPlate.region}
+                          </span>
+                          <span className="text-[8px] font-extrabold tracking-tighter flex items-center gap-0.5 mt-0.5">
+                            RUS
+                            <span className="inline-block w-2.5 h-1.5 border border-black/20 overflow-hidden">
+                              <span className="block h-1/3 bg-white"></span>
+                              <span className="block h-1/3 bg-[#0039A6]"></span>
+                              <span className="block h-1/3 bg-[#D52B1E]"></span>
+                            </span>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="w-full sm:w-auto pt-2.5 sm:pt-0 border-t sm:border-t-0 sm:border-l border-white/15 sm:pl-4 flex flex-row sm:flex-col justify-between gap-2.5 text-xs">
+                      <div>
+                        <div className="text-white/50 text-[10px] uppercase font-bold">Дата и время</div>
+                        <div className="font-extrabold text-white text-[13px] mt-0.5">
+                          {formData.date
+                            ? `${formData.date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}${formData.time ? ` • ${formData.time}` : ''}`
+                            : 'Не выбрано'}
+                        </div>
+                      </div>
+                      <div className="text-right sm:text-left">
+                        <div className="text-white/50 text-[10px] uppercase font-bold">Пост ТО</div>
+                        <div className="font-bold text-[#8BBA82] text-[13px] mt-0.5">Доватора, зд. 271</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* ПРАВЫЙ СТОЛБИК НА ДЕСКТОПЕ */}
+                <div className="contents lg:flex lg:flex-col lg:justify-between lg:space-y-5 lg:bg-white/5 lg:p-7 lg:rounded-[24px] lg:border lg:border-white/10 lg:h-full">
+                  <div className="order-2 space-y-4 bg-white/5 lg:bg-transparent p-4 sm:p-5 lg:p-0 rounded-[18px] lg:rounded-none border border-white/10 lg:border-none">
+                    <div>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2 pl-1">
+                        <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60">
+                          Выберите день визита
+                        </label>
+
+                        <div className="grid grid-cols-3 sm:flex items-center gap-1.5">
+                          {quickDates.map((qd) => {
+                            const active = qd.date ? isSameDay(formData.date, qd.date) : false;
+                            return (
+                              <button
+                                key={qd.label}
+                                type="button"
+                                onClick={() => {
+                                  const target = new Date();
+                                  target.setDate(target.getDate() + qd.offset);
+                                  handleSelectDate(target);
+                                }}
+                                className={`px-2 py-2 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-full text-[11.5px] sm:text-[11px] font-bold transition-all cursor-pointer text-center ${
+                                  active
+                                    ? 'bg-[#8BBA82] text-white shadow-sm'
+                                    : 'bg-white/10 text-white/85 hover:bg-white/20'
+                                }`}
+                              >
+                                {qd.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {today ? (
+                        <DatePicker
+                          selected={formData.date}
+                          onChange={handleSelectDate}
+                          locale="ru"
+                          dateFormat="dd MMMM yyyy"
+                          minDate={today}
+                          popperPlacement="bottom-start"
+                          onFocus={(e) => e.target.blur()}
+                          placeholderText="Или выберите дату в календаре"
+                          className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white placeholder-white/50 focus:outline-none focus:border-[#8BBA82] focus:bg-white/20 text-[15px] sm:text-[16px] font-bold cursor-pointer transition-all"
+                          wrapperClassName="w-full"
+                        />
+                      ) : (
+                        <div className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white/50 text-[15px] sm:text-[16px] font-bold">
+                          Или выберите дату в календаре
+                        </div>
+                      )}
+                    </div>
+
+                    {formData.date ? (
+                      <div className="relative z-20 pt-1">
+                        <div className="flex items-center justify-between gap-2 mb-2.5 pl-1">
+                          <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60">
+                            {isLoadingSlots ? 'Обновление расписания...' : 'Доступные слоты (шаг 15 мин)'}
+                          </label>
+                          {bookedSlots.length > 0 && (
+                            <span className="text-[11px] text-white/50">Серые слоты заняты</span>
+                          )}
+                        </div>
+
+                        {availableSlots.length === 0 ? (
+                          <div className="p-4 rounded-xl bg-white/10 border border-white/15 text-xs sm:text-sm text-white/80 text-center">
+                            На сегодня свободных слотов уже нет. Пожалуйста, выберите другой день.
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 max-h-52 overflow-y-auto pr-1 custom-scrollbar relative z-20">
+                            {availableSlots.map(({ time, isBooked }) => {
+                              const isSelected = formData.time === time;
+                              return (
+                                <button
+                                  key={time}
+                                  type="button"
+                                  disabled={isBooked}
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    if (status.type === 'error') {
+                                      setStatus({ type: 'idle', text: '' });
+                                    }
+                                    trackUserAction("booking_time_selected", { time });
+                                    setFormData((prev) => ({ ...prev, time }));
+                                  }}
+                                  title={isBooked ? "Это время уже занято" : `Выбрать ${time}`}
+                                  className={`py-2.5 px-1 text-[13.5px] sm:text-sm font-bold rounded-xl border transition-all whitespace-nowrap select-none ${
+                                    isBooked
+                                      ? 'bg-white/5 border-white/10 text-white/30 line-through cursor-not-allowed'
+                                      : isSelected
+                                      ? 'bg-[#8BBA82] border-[#8BBA82] text-white shadow-lg scale-[1.03] cursor-pointer'
+                                      : 'bg-white/5 border-white/20 text-white hover:border-[#8BBA82] hover:bg-white/15 cursor-pointer'
+                                  }`}
+                                >
+                                  {time}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-[14px] sm:rounded-[18px] bg-white/5 border border-dashed border-white/20 text-white/65 text-xs sm:text-sm text-center leading-relaxed">
+                        Нажмите «Сегодня», «Завтра» или выберите дату в календаре, чтобы увидеть свободные окна
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Согласие и кнопка отправки */}
+                  <div className="order-4 pt-1 space-y-3.5 bg-white/5 lg:bg-transparent p-4 sm:p-5 lg:p-0 rounded-[18px] lg:rounded-none border border-white/10 lg:border-none">
+                    <input
+                      type="text"
+                      name="website"
+                      tabIndex={-1}
+                      autoComplete="off"
+                      value={honeypot}
+                      onChange={(e) => setHoneypot(e.target.value)}
+                      className="hidden"
+                      aria-hidden="true"
+                    />
+
+                    <label className="flex items-start gap-3 cursor-pointer select-none text-left">
+                      <input
+                        type="checkbox"
+                        checked={consentAccepted}
+                        onChange={(e) => {
+                          if (status.type === 'error') {
+                            setStatus({ type: 'idle', text: '' });
+                          }
+                          setConsentAccepted(e.target.checked);
+                        }}
+                        className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 rounded border-white/30 accent-[#8BBA82] shrink-0 cursor-pointer"
+                      />
+                      <span className="text-xs text-white/75 leading-snug">
+                        Я даю согласие ООО «ТЕХПЛЮС» на обработку персональных данных (телефон, госномер авто) для записи на техосмотр в соответствии с{" "}
+                        <a
+                          href="/privacy"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline text-[#8BBA82] hover:text-white transition-colors"
+                        >
+                          Политикой конфиденциальности
+                        </a>.
+                      </span>
+                    </label>
+
+                    <button
+                      type="submit"
+                      disabled={!formData.time || !consentAccepted || isSubmitting}
+                      className={`w-full font-bold py-3.5 sm:py-4 rounded-[14px] sm:rounded-[18px] transition-all shadow-lg text-[15px] sm:text-[16px] ${
+                        formData.time && consentAccepted && !isSubmitting
+                          ? 'bg-[#8BBA82] hover:bg-[#77a66f] text-white shadow-[#8BBA82]/30 hover:-translate-y-0.5 cursor-pointer'
+                          : 'bg-white/10 text-white/40 cursor-not-allowed shadow-none'
+                      }`}
+                    >
+                      {isSubmitting
+                        ? 'Отправляем заявку...'
+                        : !formData.time
+                        ? 'Выберите дату и время'
+                        : !consentAccepted
+                        ? 'Подтвердите согласие выше'
+                        : `Забронировать на ${formData.time}`}
+                    </button>
+
+                    {status.text && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 10 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        className={`p-3.5 rounded-[14px] border mt-3 ${
+                          status.type === 'success'
+                            ? 'bg-[#8BBA82]/20 border-[#8BBA82]/50 text-[#8BBA82]'
+                            : status.type === 'loading'
+                            ? 'bg-white/10 border-white/20 text-white'
+                            : 'bg-red-500/20 border-red-500/50 text-red-200'
+                        } text-center text-xs sm:text-sm font-medium`}
+                      >
+                        {status.text}
+                      </motion.div>
+                    )}
+                  </div>
+                </div>
+              </form>
+            </div>
+          </motion.div>
+        </div>
       </section>
 
       {/* === БЛОК 2: ЗОНА «УСЛУГИ» === */}
@@ -1331,303 +1625,6 @@ export default function Home() {
           </div>
         </div>
       </motion.section>
-
-      {/* ФОРМА БРОНИРОВАНИЯ + ЖИВОЙ ЭЛЕКТРОННЫЙ ТАЛОН */}
-      <section className="relative z-10 pt-6 md:pt-10 pb-12 md:pb-20 overflow-hidden">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 md:px-10">
-          <motion.div
-            initial="hidden"
-            whileInView="visible"
-            viewport={{ once: true, margin: "-80px" }}
-            variants={zoomIn}
-            id="booking"
-            className="scroll-mt-24 md:scroll-mt-28 bg-[#61403A] p-4 sm:p-7 md:p-10 lg:p-11 rounded-[24px] sm:rounded-[36px] text-white shadow-2xl relative overflow-hidden"
-          >
-            <div className="absolute top-0 right-0 w-80 h-80 bg-white/5 rounded-full blur-3xl -mr-28 -mt-28 pointer-events-none"></div>
-            <div className="absolute bottom-0 left-0 w-80 h-80 bg-[#8BBA82]/10 rounded-full blur-3xl -ml-28 -mb-28 pointer-events-none"></div>
-
-            <div className="relative z-10">
-              <div className="mb-6 sm:mb-8">
-                <h2 className="text-[23px] sm:text-3xl md:text-[34px] font-extrabold mb-1.5 leading-tight">Бронирование времени</h2>
-                <p className="text-[#8BBA82] font-medium opacity-95 text-[13.5px] sm:text-[15px] leading-relaxed">
-                  Укажите госномер автомобиля и выберите удобное время — ваш электронный талон сформируется автоматически.
-                </p>
-              </div>
-
-              <form onSubmit={handleSubmit} className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-7 lg:gap-8 items-start">
-                {/* ЛЕВЫЙ СТОЛБИК НА ДЕСКТОПЕ */}
-                <div className="contents lg:block lg:space-y-5 lg:bg-white/5 lg:p-7 lg:rounded-[24px] lg:border lg:border-white/10">
-                  <div className="order-1 space-y-4 bg-white/5 lg:bg-transparent p-4 sm:p-5 lg:p-0 rounded-[18px] lg:rounded-none border border-white/10 lg:border-none">
-                    <div>
-                      <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5 pl-1">
-                        Номер машины
-                      </label>
-                      <input
-                        required
-                        type="text"
-                        name="carNumber"
-                        autoComplete="off"
-                        autoCapitalize="characters"
-                        maxLength={12}
-                        value={formData.carNumber}
-                        onChange={handleChange}
-                        className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white placeholder-white/30 focus:outline-none focus:border-[#8BBA82] focus:bg-white/20 uppercase text-[16px] transition-all"
-                        placeholder="А 123 АА 161"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60 mb-1.5 pl-1">
-                        Телефон для связи <span className="normal-case font-medium text-white/45">(необязательно)</span>
-                      </label>
-                      <input
-                        type="tel"
-                        inputMode="tel"
-                        name="phone"
-                        maxLength={20}
-                        value={formData.phone}
-                        onChange={handleChange}
-                        className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white placeholder-white/30 focus:outline-none focus:border-[#8BBA82] focus:bg-white/20 text-[16px] transition-all"
-                        placeholder="+7 (___) ___-__-__"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Живой электронный талончик */}
-                  <div className="order-3 relative overflow-hidden bg-white/10 backdrop-blur-xl border border-white/25 rounded-[18px] sm:rounded-[20px] p-4 sm:p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5">
-                    <div className="flex flex-col gap-2 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-[#8BBA82] animate-pulse shrink-0"></span>
-                        <span className="text-[10px] font-extrabold uppercase tracking-widest text-white/75">
-                          {status.type === 'success' ? 'Талон подтверждён' : 'Электронный талон на линию'}
-                        </span>
-                      </div>
-
-                      <div className="inline-flex items-stretch bg-white text-[#151C2B] rounded-lg border-2 border-[#151C2B] overflow-hidden shadow-md w-fit max-w-full">
-                        <div className={`px-3 py-1.5 font-black tracking-wider text-[15px] sm:text-base flex items-center whitespace-nowrap ${ticketPlate.isPlaceholder ? 'opacity-40' : ''}`}>
-                          {ticketPlate.main}
-                        </div>
-                        <div className="border-l-2 border-[#151C2B] px-2.5 py-1 flex flex-col items-center justify-center bg-white leading-none shrink-0">
-                          <span className={`font-black text-xs sm:text-sm ${ticketPlate.isPlaceholder ? 'opacity-40' : ''}`}>
-                            {ticketPlate.region}
-                          </span>
-                          <span className="text-[8px] font-extrabold tracking-tighter flex items-center gap-0.5 mt-0.5">
-                            RUS
-                            <span className="inline-block w-2.5 h-1.5 border border-black/20 overflow-hidden">
-                              <span className="block h-1/3 bg-white"></span>
-                              <span className="block h-1/3 bg-[#0039A6]"></span>
-                              <span className="block h-1/3 bg-[#D52B1E]"></span>
-                            </span>
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="w-full sm:w-auto pt-2.5 sm:pt-0 border-t sm:border-t-0 sm:border-l border-white/15 sm:pl-4 flex flex-row sm:flex-col justify-between gap-2.5 text-xs">
-                      <div>
-                        <div className="text-white/50 text-[10px] uppercase font-bold">Дата и время</div>
-                        <div className="font-extrabold text-white text-[13px] mt-0.5">
-                          {formData.date
-                            ? `${formData.date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })}${formData.time ? ` • ${formData.time}` : ''}`
-                            : 'Не выбрано'}
-                        </div>
-                      </div>
-                      <div className="text-right sm:text-left">
-                        <div className="text-white/50 text-[10px] uppercase font-bold">Пост ТО</div>
-                        <div className="font-bold text-[#8BBA82] text-[13px] mt-0.5">Доватора, зд. 271</div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* ПРАВЫЙ СТОЛБИК НА ДЕСКТОПЕ */}
-                <div className="contents lg:flex lg:flex-col lg:justify-between lg:space-y-5 lg:bg-white/5 lg:p-7 lg:rounded-[24px] lg:border lg:border-white/10 lg:h-full">
-                  <div className="order-2 space-y-4 bg-white/5 lg:bg-transparent p-4 sm:p-5 lg:p-0 rounded-[18px] lg:rounded-none border border-white/10 lg:border-none">
-                    <div>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-2 pl-1">
-                        <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60">
-                          Выберите день визита
-                        </label>
-
-                        <div className="grid grid-cols-3 sm:flex items-center gap-1.5">
-                          {quickDates.map((qd) => {
-                            const active = qd.date ? isSameDay(formData.date, qd.date) : false;
-                            return (
-                              <button
-                                key={qd.label}
-                                type="button"
-                                onClick={() => {
-                                  const target = new Date();
-                                  target.setDate(target.getDate() + qd.offset);
-                                  handleSelectDate(target);
-                                }}
-                                className={`px-2 py-2 sm:px-2.5 sm:py-1 rounded-xl sm:rounded-full text-[11.5px] sm:text-[11px] font-bold transition-all cursor-pointer text-center ${
-                                  active
-                                    ? 'bg-[#8BBA82] text-white shadow-sm'
-                                    : 'bg-white/10 text-white/85 hover:bg-white/20'
-                                }`}
-                              >
-                                {qd.label}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {today ? (
-                        <DatePicker
-                          selected={formData.date}
-                          onChange={handleSelectDate}
-                          locale="ru"
-                          dateFormat="dd MMMM yyyy"
-                          minDate={today}
-                          popperPlacement="bottom-start"
-                          onFocus={(e) => e.target.blur()}
-                          placeholderText="Или выберите дату в календаре"
-                          className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white placeholder-white/50 focus:outline-none focus:border-[#8BBA82] focus:bg-white/20 text-[15px] sm:text-[16px] font-bold cursor-pointer transition-all"
-                          wrapperClassName="w-full"
-                        />
-                      ) : (
-                        <div className="w-full p-3.5 sm:p-4 bg-white/10 border border-white/20 rounded-[14px] sm:rounded-[18px] text-white/50 text-[15px] sm:text-[16px] font-bold">
-                          Или выберите дату в календаре
-                        </div>
-                      )}
-                    </div>
-
-                    {formData.date ? (
-                      <div className="relative z-20 pt-1">
-                        <div className="flex items-center justify-between gap-2 mb-2.5 pl-1">
-                          <label className="block text-[10px] md:text-xs font-bold uppercase tracking-wider text-white/60">
-                            {isLoadingSlots ? 'Обновление расписания...' : 'Доступные слоты'}
-                          </label>
-                          {bookedSlots.length > 0 && (
-                            <span className="text-[11px] text-white/50">Серые слоты заняты</span>
-                          )}
-                        </div>
-
-                        {availableSlots.length === 0 ? (
-                          <div className="p-4 rounded-xl bg-white/10 border border-white/15 text-xs sm:text-sm text-white/80 text-center">
-                            На сегодня свободных слотов уже нет. Пожалуйста, выберите другой день.
-                          </div>
-                        ) : (
-                          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 max-h-52 overflow-y-auto pr-1 custom-scrollbar relative z-20">
-                            {availableSlots.map(({ time, isBooked }) => {
-                              const isSelected = formData.time === time;
-                              return (
-                                <button
-                                  key={time}
-                                  type="button"
-                                  disabled={isBooked}
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    if (status.type === 'error') {
-                                      setStatus({ type: 'idle', text: '' });
-                                    }
-                                    trackUserAction("booking_time_selected", { time });
-                                    setFormData((prev) => ({ ...prev, time }));
-                                  }}
-                                  title={isBooked ? "Это время уже занято" : `Выбрать ${time}`}
-                                  className={`py-2.5 px-1 text-[13.5px] sm:text-sm font-bold rounded-xl border transition-all whitespace-nowrap select-none ${
-                                    isBooked
-                                      ? 'bg-white/5 border-white/10 text-white/30 line-through cursor-not-allowed'
-                                      : isSelected
-                                      ? 'bg-[#8BBA82] border-[#8BBA82] text-white shadow-lg scale-[1.03] cursor-pointer'
-                                      : 'bg-white/5 border-white/20 text-white hover:border-[#8BBA82] hover:bg-white/15 cursor-pointer'
-                                  }`}
-                                >
-                                  {time}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="p-4 rounded-[14px] sm:rounded-[18px] bg-white/5 border border-dashed border-white/20 text-white/65 text-xs sm:text-sm text-center leading-relaxed">
-                        Нажмите «Сегодня», «Завтра» или выберите дату в календаре, чтобы увидеть свободные окна
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Согласие и кнопка отправки */}
-                  <div className="order-4 pt-1 space-y-3.5 bg-white/5 lg:bg-transparent p-4 sm:p-5 lg:p-0 rounded-[18px] lg:rounded-none border border-white/10 lg:border-none">
-                    <input
-                      type="text"
-                      name="website"
-                      tabIndex={-1}
-                      autoComplete="off"
-                      value={honeypot}
-                      onChange={(e) => setHoneypot(e.target.value)}
-                      className="hidden"
-                      aria-hidden="true"
-                    />
-
-                    <label className="flex items-start gap-3 cursor-pointer select-none text-left">
-                      <input
-                        type="checkbox"
-                        checked={consentAccepted}
-                        onChange={(e) => {
-                          if (status.type === 'error') {
-                            setStatus({ type: 'idle', text: '' });
-                          }
-                          setConsentAccepted(e.target.checked);
-                        }}
-                        className="mt-0.5 w-5 h-5 sm:w-4 sm:h-4 rounded border-white/30 accent-[#8BBA82] shrink-0 cursor-pointer"
-                      />
-                      <span className="text-xs text-white/75 leading-snug">
-                        Я даю согласие ООО «ТЕХПЛЮС» на обработку персональных данных (телефон, госномер авто) для записи на техосмотр в соответствии с{" "}
-                        <a
-                          href="/privacy"
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="underline text-[#8BBA82] hover:text-white transition-colors"
-                        >
-                          Политикой конфиденциальности
-                        </a>.
-                      </span>
-                    </label>
-
-                    <button
-                      type="submit"
-                      disabled={!formData.time || !consentAccepted || isSubmitting}
-                      className={`w-full font-bold py-3.5 sm:py-4 rounded-[14px] sm:rounded-[18px] transition-all shadow-lg text-[15px] sm:text-[16px] ${
-                        formData.time && consentAccepted && !isSubmitting
-                          ? 'bg-[#8BBA82] hover:bg-[#77a66f] text-white shadow-[#8BBA82]/30 hover:-translate-y-0.5 cursor-pointer'
-                          : 'bg-white/10 text-white/40 cursor-not-allowed shadow-none'
-                      }`}
-                    >
-                      {isSubmitting
-                        ? 'Отправляем заявку...'
-                        : !formData.time
-                        ? 'Выберите дату и время'
-                        : !consentAccepted
-                        ? 'Подтвердите согласие выше'
-                        : `Забронировать на ${formData.time}`}
-                    </button>
-
-                    {status.text && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        className={`p-3.5 rounded-[14px] border mt-3 ${
-                          status.type === 'success'
-                            ? 'bg-[#8BBA82]/20 border-[#8BBA82]/50 text-[#8BBA82]'
-                            : status.type === 'loading'
-                            ? 'bg-white/10 border-white/20 text-white'
-                            : 'bg-red-500/20 border-red-500/50 text-red-200'
-                        } text-center text-xs sm:text-sm font-medium`}
-                      >
-                        {status.text}
-                      </motion.div>
-                    )}
-                  </div>
-                </div>
-              </form>
-            </div>
-          </motion.div>
-        </div>
-      </section>
 
       {/* FAQ */}
       <motion.section initial="hidden" whileInView="visible" viewport={{ once: true, margin: "-50px" }} variants={fadeInUp} id="faq" className="scroll-mt-24 md:scroll-mt-28 py-10 md:py-16 relative z-10">

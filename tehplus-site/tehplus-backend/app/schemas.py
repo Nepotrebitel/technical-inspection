@@ -16,13 +16,14 @@ MAX_BOOKING_HORIZON_DAYS = 30  # Горизонт онлайн-записи: н�
 
 def get_allowed_slots_for_date(target_date: date) -> set[str]:
     is_sunday = target_date.weekday() == 6
-    start_hour = 9 if is_sunday else 8
-    end_hour = 17 if is_sunday else 18
+    start_minutes = (9 if is_sunday else 8) * 60
+    end_minutes = 17 * 60  # Последний слот — 17:00 включительно
 
     slots = set()
-    for h in range(start_hour, end_hour):
-        for m in (0, 30):
-            slots.add(f"{h:02d}:{m:02d}")
+    for total_minutes in range(start_minutes, end_minutes + 1, 15):
+        h = total_minutes // 60
+        m = total_minutes % 60
+        slots.add(f"{h:02d}:{m:02d}")
     return slots
 
 

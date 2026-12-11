@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import { Manrope } from "next/font/google";
 
 const manrope = Manrope({ subsets: ["cyrillic", "latin"], weight: ["400", "500", "600", "700", "800"] });
@@ -88,10 +88,16 @@ type LogItem = {
 };
 
 const TIME_SLOTS_ALL = [
-  "08:00", "08:30", "09:00", "09:30", "10:00", "10:30",
-  "11:00", "11:30", "12:00", "12:30", "13:00", "13:30",
-  "14:00", "14:30", "15:00", "15:30", "16:00", "16:30",
-  "17:00", "17:30",
+  "08:00", "08:15", "08:30", "08:45",
+  "09:00", "09:15", "09:30", "09:45",
+  "10:00", "10:15", "10:30", "10:45",
+  "11:00", "11:15", "11:30", "11:45",
+  "12:00", "12:15", "12:30", "12:45",
+  "13:00", "13:15", "13:30", "13:45",
+  "14:00", "14:15", "14:30", "14:45",
+  "15:00", "15:15", "15:30", "15:45",
+  "16:00", "16:15", "16:30", "16:45",
+  "17:00",
 ];
 
 const ANALYTICS_PERIODS = [
@@ -214,6 +220,7 @@ export default function AdminDashboardPage() {
 
   const [bookings, setBookings] = useState<BookingItem[]>([]);
   const [blockedSlots, setBlockedSlots] = useState<BlockedSlotItem[]>([]);
+  const [selectedBlockedDate, setSelectedBlockedDate] = useState<string | null>(null);
   const [filterDate, setFilterDate] = useState<string>("");
   const [searchQuery, setSearchQuery] = useState<string>("");
 
@@ -226,12 +233,16 @@ export default function AdminDashboardPage() {
   const [manualComment, setManualComment] = useState("");
   const [manualMsg, setManualMsg] = useState("");
 
-  // Форма закрытия слота
+  // Форма закрытия диапазона слотов
   const [showBlockForm, setShowBlockForm] = useState(false);
   const [blockDate, setBlockDate] = useState("");
-  const [isBlockTimeOpen, setIsBlockTimeOpen] = useState(false);
-  const [blockTime, setBlockTime] = useState("13:00");
-  const [blockReason, setBlockReason] = useState("Обед / Технический перерыв");
+  const [isBlockTimeFromOpen, setIsBlockTimeFromOpen] = useState(false);
+  const [isBlockTimeToOpen, setIsBlockTimeToOpen] = useState(false);
+  const [blockTimeFrom, setBlockTimeFrom] = useState("13:00");
+  const [blockTimeTo, setBlockTimeTo] = useState("14:00");
+  const [blockReason, setBlockReason] = useState("Праздничный / сокращённый день");
+  const [isBlockingRange, setIsBlockingRange] = useState(false);
+  const [isUnblockingDay, setIsUnblockingDay] = useState(false);
 
   // Аналитика и диагностика
   const [analyticsDays, setAnalyticsDays] = useState<number>(14);
@@ -417,26 +428,92 @@ export default function AdminDashboardPage() {
     }
   };
 
+  // Группировка закрытых окон по дням
+  const blockedByDate = useMemo(() => {
+    const map = new Map<string, BlockedSlotItem[]>();
+    for (const item of blockedSlots) {
+      const list = map.get(item.date) || [];
+      list.push(item);
+      map.set(item.date, list);
+    }
+    return Array.from(map.entries())
+      .sort(([d1], [d2]) => d1.localeCompare(d2))
+      .map(([date, items]) => ({
+        date,
+        items: [...items].sort((a, b) => a.time.localeCompare(b.time)),
+      }));
+  }, [blockedSlots]);
+
+  useEffect(() => {
+    if (selectedBlockedDate && !blockedByDate.some((g) => g.date === selectedBlockedDate)) {
+      setSelectedBlockedDate(null);
+    }
+  }, [blockedByDate, selectedBlockedDate]);
+
+  // Вычисление списка слотов в выбранном диапазоне "с" -> "по"
+  const selectedBlockSlotsRange = useMemo(() => {
+    const startIdx = TIME_SLOTS_ALL.indexOf(blockTimeFrom);
+    const endIdx = TIME_SLOTS_ALL.indexOf(blockTimeTo);
+    if (startIdx === -1 || endIdx === -1) return [blockTimeFrom];
+    const [from, to] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+    return TIME_SLOTS_ALL.slice(from, to + 1);
+  }, [blockTimeFrom, blockTimeTo]);
+
   const handleBlockSlot = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = await adminFetch(`${API_BASE_URL}/api/admin/blocked-slots`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ date: blockDate, time: blockTime, reason: blockReason }),
-    });
-    if (!res) return;
-    if (res.ok) {
-      setShowBlockForm(false);
-      fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
-    } else {
-      const err = await res.json().catch(() => ({}));
-      alert(err.detail || "Не удалось закрыть слот.");
+    if (isBlockingRange) return;
+    setIsBlockingRange(true);
+
+    try {
+      let blockedCount = 0;
+      let lastError = "";
+
+      for (const slotTime of selectedBlockSlotsRange) {
+        const res = await adminFetch(`${API_BASE_URL}/api/admin/blocked-slots`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ date: blockDate, time: slotTime, reason: blockReason }),
+        });
+        if (!res) return;
+        if (res.ok) {
+          blockedCount += 1;
+        } else {
+          const err = await res.json().catch(() => ({}));
+          lastError = err.detail || `Ошибка для слота ${slotTime}`;
+        }
+      }
+
+      if (blockedCount > 0) {
+        setShowBlockForm(false);
+        setSelectedBlockedDate(blockDate);
+        fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
+      } else {
+        alert(lastError || "Не удалось закрыть выбранные слоты.");
+      }
+    } finally {
+      setIsBlockingRange(false);
     }
   };
 
   const handleUnblockSlot = async (id: number) => {
     const res = await adminFetch(`${API_BASE_URL}/api/admin/blocked-slots/${id}`, { method: "DELETE" });
     if (res?.ok) fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
+  };
+
+  const handleUnblockAllForDate = async (dateStr: string, items: BlockedSlotItem[]) => {
+    if (isUnblockingDay) return;
+    if (!confirm(`Открыть все закрытые окна на ${formatDateRu(dateStr)} (${items.length} шт.)?`)) return;
+    setIsUnblockingDay(true);
+    try {
+      for (const item of items) {
+        const res = await adminFetch(`${API_BASE_URL}/api/admin/blocked-slots/${item.id}`, { method: "DELETE" });
+        if (!res) return;
+      }
+      setSelectedBlockedDate(null);
+      fetchAllData(adminKey, filterDate, searchQuery, analyticsDays);
+    } finally {
+      setIsUnblockingDay(false);
+    }
   };
 
   const handleChangeStatus = async (id: number, status: BookingStatus) => {
@@ -659,6 +736,8 @@ export default function AdminDashboardPage() {
   const trafficList = Object.entries(report?.trafficSources || {}).sort((a, b) => b[1] - a[1]);
   const totalTrafficCount = trafficList.reduce((acc, t) => acc + t[1], 0);
 
+  const activeBlockedDayGroup = blockedByDate.find((g) => g.date === selectedBlockedDate) || null;
+
   const renderDeliveryBadge = (label: string, state: string) => {
     if (state === "sent") {
       return <span className="px-2 py-0.5 rounded bg-[#EEF3ED] text-[#5B8E52] font-bold">{label} ✓</span>;
@@ -800,7 +879,7 @@ export default function AdminDashboardPage() {
                     }}
                     className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-extrabold cursor-pointer"
                   >
-                    Закрыть слот
+                    Закрыть слоты
                   </button>
                   <button
                     type="button"
@@ -930,9 +1009,14 @@ export default function AdminDashboardPage() {
                 className="bg-white p-5 rounded-2xl border-2 border-amber-300 shadow-md space-y-3"
               >
                 <div className="flex items-center justify-between">
-                  <h3 className="font-extrabold text-[#61403A] text-sm sm:text-base">
-                    Закрыть временное окно для онлайн-записи с сайта
-                  </h3>
+                  <div>
+                    <h3 className="font-extrabold text-[#61403A] text-sm sm:text-base">
+                      Закрыть окна для онлайн-записи (праздники / сокращённый день)
+                    </h3>
+                    <p className="text-xs text-[#657080]">
+                      Выберите дату и диапазон времени «С» и «По» — закроются все 15-минутные окна в этом интервале
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setShowBlockForm(false)}
@@ -942,23 +1026,31 @@ export default function AdminDashboardPage() {
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <RuDateInput
-                    required
-                    value={blockDate}
-                    onChange={setBlockDate}
-                    className="p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-semibold text-[#61403A]"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#657080] mb-1">Дата</label>
+                    <RuDateInput
+                      required
+                      value={blockDate}
+                      onChange={setBlockDate}
+                      className="w-full p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-semibold text-[#61403A]"
+                    />
+                  </div>
 
+                  {/* С какого окна */}
                   <div className="relative">
+                    <label className="block text-[10px] font-bold uppercase text-[#657080] mb-1">С какого окна</label>
                     <button
                       type="button"
-                      onClick={() => setIsBlockTimeOpen((prev) => !prev)}
+                      onClick={() => {
+                        setIsBlockTimeFromOpen((prev) => !prev);
+                        setIsBlockTimeToOpen(false);
+                      }}
                       className="w-full flex items-center justify-between p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-bold text-[#61403A] hover:border-amber-400 transition-colors cursor-pointer"
                     >
-                      <span>{blockTime}</span>
+                      <span>{blockTimeFrom}</span>
                       <svg
-                        className={`h-4 w-4 text-[#657080] transition-transform ${isBlockTimeOpen ? "rotate-180" : ""}`}
+                        className={`h-4 w-4 text-[#657080] transition-transform ${isBlockTimeFromOpen ? "rotate-180" : ""}`}
                         fill="none"
                         viewBox="0 0 24 24"
                         stroke="currentColor"
@@ -967,21 +1059,24 @@ export default function AdminDashboardPage() {
                       </svg>
                     </button>
 
-                    {isBlockTimeOpen && (
+                    {isBlockTimeFromOpen && (
                       <>
-                        <div className="fixed inset-0 z-20" onClick={() => setIsBlockTimeOpen(false)} />
-                        <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-1.5 w-[270px] sm:w-[300px] max-h-64 overflow-y-auto rounded-2xl border border-[#E8EBE8] bg-white p-2.5 shadow-xl">
-                          <div className="grid grid-cols-3 gap-1.5">
+                        <div className="fixed inset-0 z-20" onClick={() => setIsBlockTimeFromOpen(false)} />
+                        <div className="absolute left-0 top-full z-30 mt-1.5 w-[270px] sm:w-[300px] max-h-64 overflow-y-auto rounded-2xl border border-[#E8EBE8] bg-white p-2.5 shadow-xl">
+                          <div className="grid grid-cols-4 gap-1.5">
                             {TIME_SLOTS_ALL.map((t) => (
                               <button
                                 key={t}
                                 type="button"
                                 onClick={() => {
-                                  setBlockTime(t);
-                                  setIsBlockTimeOpen(false);
+                                  setBlockTimeFrom(t);
+                                  if (TIME_SLOTS_ALL.indexOf(t) > TIME_SLOTS_ALL.indexOf(blockTimeTo)) {
+                                    setBlockTimeTo(t);
+                                  }
+                                  setIsBlockTimeFromOpen(false);
                                 }}
                                 className={`rounded-lg py-1.5 text-center text-xs font-bold transition-colors cursor-pointer ${
-                                  blockTime === t
+                                  blockTimeFrom === t
                                     ? "bg-amber-600 text-white"
                                     : "text-[#61403A] hover:bg-[#F4F6F4]"
                                 }`}
@@ -995,45 +1090,183 @@ export default function AdminDashboardPage() {
                     )}
                   </div>
 
-                  <input
-                    type="text"
-                    value={blockReason}
-                    onChange={(e) => setBlockReason(e.target.value)}
-                    placeholder="Причина закрытия..."
-                    className="p-2.5 rounded-xl border border-[#E8EBE8] text-sm"
-                  />
+                  {/* По какое окно */}
+                  <div className="relative">
+                    <label className="block text-[10px] font-bold uppercase text-[#657080] mb-1">По какое окно</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsBlockTimeToOpen((prev) => !prev);
+                        setIsBlockTimeFromOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between p-2.5 rounded-xl border border-[#E8EBE8] bg-white text-sm font-bold text-[#61403A] hover:border-amber-400 transition-colors cursor-pointer"
+                    >
+                      <span>{blockTimeTo}</span>
+                      <svg
+                        className={`h-4 w-4 text-[#657080] transition-transform ${isBlockTimeToOpen ? "rotate-180" : ""}`}
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+                      </svg>
+                    </button>
+
+                    {isBlockTimeToOpen && (
+                      <>
+                        <div className="fixed inset-0 z-20" onClick={() => setIsBlockTimeToOpen(false)} />
+                        <div className="absolute left-0 sm:left-auto sm:right-0 top-full z-30 mt-1.5 w-[270px] sm:w-[300px] max-h-64 overflow-y-auto rounded-2xl border border-[#E8EBE8] bg-white p-2.5 shadow-xl">
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {TIME_SLOTS_ALL.map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => {
+                                  setBlockTimeTo(t);
+                                  if (TIME_SLOTS_ALL.indexOf(t) < TIME_SLOTS_ALL.indexOf(blockTimeFrom)) {
+                                    setBlockTimeFrom(t);
+                                  }
+                                  setIsBlockTimeToOpen(false);
+                                }}
+                                className={`rounded-lg py-1.5 text-center text-xs font-bold transition-colors cursor-pointer ${
+                                  blockTimeTo === t
+                                    ? "bg-amber-600 text-white"
+                                    : "text-[#61403A] hover:bg-[#F4F6F4]"
+                                }`}
+                              >
+                                {t}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-[#657080] mb-1">Причина</label>
+                    <input
+                      type="text"
+                      value={blockReason}
+                      onChange={(e) => setBlockReason(e.target.value)}
+                      placeholder="Причина закрытия..."
+                      className="w-full p-2.5 rounded-xl border border-[#E8EBE8] text-sm"
+                    />
+                  </div>
                 </div>
 
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 rounded-xl bg-amber-600 text-white text-xs font-extrabold cursor-pointer"
-                >
-                  Закрыть выбранное окно
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-xs font-bold text-amber-900">
+                    Выбран диапазон: {blockTimeFrom} — {blockTimeTo} ({selectedBlockSlotsRange.length} ок.)
+                  </span>
+
+                  <button
+                    type="submit"
+                    disabled={isBlockingRange}
+                    className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    {isBlockingRange
+                      ? "Закрываем окна..."
+                      : `Закрыть выбранные окна (${selectedBlockSlotsRange.length} шт.)`}
+                  </button>
+                </div>
               </form>
             )}
 
-            {blockedSlots.length > 0 && (
-              <div className="bg-amber-50/80 border border-amber-200 p-3.5 rounded-2xl flex flex-wrap items-center gap-2">
-                <span className="text-xs font-extrabold text-amber-900">Закрытые окна:</span>
-                {blockedSlots.map((bs) => (
-                  <span
-                    key={bs.id}
-                    className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-amber-200 text-xs font-bold text-[#61403A]"
-                  >
-                    <span>
-                      {formatDateRu(bs.date)} • {bs.time} ({bs.reason})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleUnblockSlot(bs.id)}
-                      className="text-red-600 font-black hover:underline cursor-pointer"
-                      title="Открыть окно"
-                    >
-                      ✕
-                    </button>
+            {/* Компактная группировка закрытых окон по дням */}
+            {blockedByDate.length > 0 && (
+              <div className="bg-amber-50/80 border border-amber-200 p-3.5 rounded-2xl space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-extrabold text-amber-900 mr-1">
+                    Закрытые окна по дням:
                   </span>
-                ))}
+                  {blockedByDate.map(({ date, items }) => {
+                    const isSelected = selectedBlockedDate === date;
+                    return (
+                      <button
+                        key={date}
+                        type="button"
+                        onClick={() => setSelectedBlockedDate(isSelected ? null : date)}
+                        className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-extrabold border transition-all cursor-pointer ${
+                          isSelected
+                            ? "bg-amber-600 text-white border-amber-600 shadow-sm"
+                            : "bg-white text-[#61403A] border-amber-200 hover:border-amber-400"
+                        }`}
+                      >
+                        <span>{formatDateRu(date)}</span>
+                        <span
+                          className={`px-1.5 py-0.5 rounded-full text-[10px] font-black ${
+                            isSelected ? "bg-white/20 text-white" : "bg-amber-100 text-amber-900"
+                          }`}
+                        >
+                          {items.length} ок.
+                        </span>
+                        <svg
+                          className={`w-3.5 h-3.5 transition-transform ${isSelected ? "rotate-180" : ""}`}
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                        >
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
+                        </svg>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeBlockedDayGroup && (
+                  <div className="bg-white/95 border border-amber-200 rounded-xl p-3 space-y-2.5 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-100 pb-2">
+                      <span className="text-xs font-extrabold text-[#61403A]">
+                        Закрытые слоты на {formatDateRu(activeBlockedDayGroup.date)} ({activeBlockedDayGroup.items.length} шт.)
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={isUnblockingDay}
+                          onClick={() =>
+                            handleUnblockAllForDate(activeBlockedDayGroup.date, activeBlockedDayGroup.items)
+                          }
+                          className="text-xs font-extrabold text-red-600 hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          {isUnblockingDay ? "Открываем..." : "Открыть все на этот день"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedBlockedDate(null)}
+                          className="text-xs font-bold text-[#657080] hover:text-[#61403A] cursor-pointer"
+                        >
+                          Свернуть ✕
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeBlockedDayGroup.items.map((bs) => (
+                        <span
+                          key={bs.id}
+                          title={bs.reason || "Закрыто"}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-xs font-bold text-[#61403A]"
+                        >
+                          <span>{bs.time}</span>
+                          {bs.reason && (
+                            <span className="text-[11px] font-medium text-[#657080] max-w-[160px] truncate">
+                              • {bs.reason}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleUnblockSlot(bs.id)}
+                            className="text-red-600 font-black hover:underline ml-0.5 cursor-pointer"
+                            title="Открыть это окно"
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1383,7 +1616,7 @@ export default function AdminDashboardPage() {
                       График загрузки линии по временным слотам ({analyticsDays} дн.)
                     </h3>
                     <p className="text-xs text-[#657080]">
-                      Распределение автомобилей по окнам приёма с 08:00 до 17:30
+                      Распределение автомобилей по окнам приёма с 08:00 до 17:00
                       {peakSlot && peakSlot.count > 0 && (
                         <>
                           {" • "}Пиковый час:{" "}
